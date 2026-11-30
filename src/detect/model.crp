@@ -6,7 +6,7 @@ use lacan_shim {
     re_find_line, path_extension, str_to_lower, file_len, ngram_count,
     safetensors_header_issue, safetensors_diff_issue, gguf_header_issue,
     gguf_chat_templates, model_format_issue,
-    hf_unpinned_from_pretrained_line, hf_trust_remote_code_line
+    hf_unpinned_from_pretrained_lines, hf_trust_remote_code_lines
 }
 
 pub ais202(path, text) -> vec<Finding> = {
@@ -40,29 +40,33 @@ pub ais203(path, text) -> vec<Finding> = {
     if has_skip(text, "AIS203") {
         out
     } else {
-        line := hf_trust_remote_code_line(path, text)
-        if line > 0 {
+        trust_lines := hf_trust_remote_code_lines(path, text)
+        i mut:= 0
+        while i < len(trust_lines) {
             push(out, make_finding(
                 "AIS203",
                 Severity.High,
                 "4.2",
                 "AML.T0010.001",
                 path,
-                line,
+                trust_lines[i],
                 "trust_remote_code=True enables remote code execution on load"
             ))
+            i = i + 1
         }
-        line2 := hf_unpinned_from_pretrained_line(path, text)
-        if line2 > 0 {
+        unpinned_lines := hf_unpinned_from_pretrained_lines(path, text)
+        i mut:= 0
+        while i < len(unpinned_lines) {
             push(out, make_finding(
                 "AIS203",
                 Severity.High,
                 "4.2",
                 "AML.T0010.001",
                 path,
-                line2,
+                unpinned_lines[i],
                 "from_pretrained without a pinned revision"
             ))
+            i = i + 1
         }
         out
     }
@@ -282,19 +286,51 @@ pub scan_model(path, text) -> vec<Finding> = {
 
 test "ais203 trust_remote_code" = {
     fs := ais203("load.py", "from transformers import AutoModel\nmodel = AutoModel.from_pretrained('x', trust_remote_code=True)\n")
-    assert_eq(len(fs) > 0, true)
+    assert_eq(len(fs), 1)
     assert_eq(fs[0].id, "AIS203")
 }
 
 test "ais203 unpinned from_pretrained" = {
     fs := ais203("load.py", "from transformers import AutoModel\nmodel = AutoModel.from_pretrained('org/name')\n")
-    assert_eq(len(fs) > 0, true)
+    assert_eq(len(fs), 1)
 }
 
 test "ais203 pinned revision clean" = {
     fs := ais203(
         "load.py",
         "from transformers import AutoModel\nmodel = AutoModel.from_pretrained('org/name', revision='abc123')\n"
+    )
+    assert_eq(len(fs), 0)
+}
+
+test "ais203 pinned then unpinned" = {
+    fs := ais203(
+        "load.py",
+        "from transformers import AutoModel\nmodel = AutoModel.from_pretrained('a', revision='abc')\nmodel2 = AutoModel.from_pretrained('b')\n"
+    )
+    assert_eq(len(fs), 1)
+}
+
+test "ais203 two unpinned calls" = {
+    fs := ais203(
+        "load.py",
+        "from transformers import AutoModel\nm = AutoModel.from_pretrained('a')\nm2 = AutoModel.from_pretrained('b')\n"
+    )
+    assert_eq(len(fs), 2)
+}
+
+test "ais203 pinned trust_remote_code" = {
+    fs := ais203(
+        "load.py",
+        "from transformers import AutoModel\nmodel = AutoModel.from_pretrained('org/name', revision='abc', trust_remote_code=True)\n"
+    )
+    assert_eq(len(fs), 1)
+}
+
+test "ais203 load_dataset trust_remote clean" = {
+    fs := ais203(
+        "load.py",
+        "from datasets import load_dataset\nds = load_dataset('x', trust_remote_code=True)\n"
     )
     assert_eq(len(fs), 0)
 }
