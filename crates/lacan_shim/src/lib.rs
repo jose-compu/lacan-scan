@@ -12,7 +12,7 @@ mod prompt;
 pub use mcp::mcp_remote_url_allowed;
 pub use flow::llm_sink_line;
 pub use inject_match::{control_token_line, instruction_override_line};
-pub use model_load::{hf_trust_remote_code_line, hf_unpinned_from_pretrained_line};
+pub use model_load::{hf_trust_remote_code_lines, hf_unpinned_from_pretrained_lines};
 pub use npm::npm_lifecycle_hook_line;
 pub use pipe_risk::{line_is_pipe_shell_risk, pipe_to_shell_risk_line};
 pub use prompt::prompt_sink_line;

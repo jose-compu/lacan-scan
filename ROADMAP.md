@@ -151,7 +151,7 @@ Finish the promised v1 catalog on real parsers rather than more regex, and make 
 | `AIS505` | HIGH | `ENV LD_PRELOAD` or `LD_LIBRARY_PATH` in GPU container images |
 | `AIS506` | HIGH | NVIDIA Container Toolkit pinned at ≤ 1.17.7 (CVE-2025-23266) |
 
-**Fix:** make `AIS203` evaluate each `from_pretrained` call separately, and stop matching prose in Markdown. A sentence in this roadmap failed this repo's own check that way.
+**Fix:** make `AIS203` evaluate each `from_pretrained` call separately, and stop matching prose in Markdown. A sentence in this roadmap failed this repo's own check that way. Shipped in v8.0.4: each Hugging Face `from_pretrained` call is judged on its own; `trust_remote_code=True` counts only on that call.
 
 **Exit gate:** v1 detectors closed, pickle allowlist tested on a real checkpoint corpus, per-rule precision published, and the recommended workflow verified end to end on both PR and `main` events from the Action's own commit.
 
