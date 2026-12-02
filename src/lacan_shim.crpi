@@ -44,6 +44,9 @@ extern rust lacan_shim {
     json_pretty(v: json) -> str
     json_string(s: str) -> json
     json_set(obj: json, key: str, val: json) -> json
+    json_object_str(key: str, val: str) -> json
+    sarif_fingerprints(ids: vec<str>, files: vec<str>, lines: vec<int>) -> vec<str>
+    sarif_security_severity(severity: str) -> str
     render_junit_report(ids: vec<str>, severities: vec<str>, files: vec<str>, messages: vec<str>) -> str
     render_text_report(ids: vec<str>, severities: vec<str>, topics: vec<str>, atlases: vec<str>, files: vec<str>, lines: vec<int>, messages: vec<str>) -> str
     git_changed_files(root: str, base: str) -> vec<str>

@@ -4,6 +4,7 @@ use finding { Severity, make_finding, severity_name, singleton_finding }
 use lacan_shim {
     render_text_report, render_junit_report,
     json_empty_array, json_push, json_pretty, json_string, json_set,
+    json_object_str, sarif_fingerprints, sarif_security_severity, write_file,
     vec_contains, str_vec_push, str_contains
 }
 
@@ -136,16 +137,24 @@ sarif_level(sev_name) = {
     }
 }
 
+rule_properties(f) -> json = {
+    props := { topic: f.topic, atlas: f.atlas, tags: ["security"] }
+    -- `security-severity` is not a Crisp identifier; set via shim. GitHub sorts alerts by it.
+    json_set(props, "security-severity", json_string(sarif_security_severity(severity_name(f.severity))))
+}
+
 rule_json(f) -> json = {
     id: f.id,
     shortDescription: { text: f.message },
     fullDescription: { text: f.message },
     defaultConfiguration: { level: sarif_level(severity_name(f.severity)) },
     helpUri: "https://github.com/jose-compu/lacan-scan",
-    properties: { topic: f.topic, atlas: f.atlas },
+    properties: rule_properties(f),
 }
 
-result_json(f) -> json = {
+-- `fp` hashes rule id, path and the matched line text (not the line number),
+-- so moving code does not reopen a code-scanning alert.
+result_json(f, fp: str) -> json = {
     line mut:= f.line
     if line < 1 {
         line = 1
@@ -160,10 +169,13 @@ result_json(f) -> json = {
                 region: { startLine: line },
             },
         }],
+        partialFingerprints: json_object_str("lacanFingerprint/v1", fp),
     }
 }
 
 pub render_sarif(findings, version) = {
+    c := flatten(findings)
+    fps := sarif_fingerprints(c.ids, c.files, c.lines)
     seen mut:= new()
     rules mut:= json_empty_array()
     results mut:= json_empty_array()
@@ -174,7 +186,7 @@ pub render_sarif(findings, version) = {
             seen = str_vec_push(seen, f.id)
             rules = json_push(rules, rule_json(f))
         }
-        results = json_push(results, result_json(f))
+        results = json_push(results, result_json(f, fps[i]))
         i = i + 1
     }
     doc mut:= {
@@ -231,6 +243,43 @@ test "render_sarif includes rule and schema" = {
     assert_eq(report_mentions(body, "AIS008"), true)
     assert_eq(report_mentions(body, "$schema"), true)
     assert_eq(report_mentions(body, "jose-compu/lacan-scan"), true)
+}
+
+test "render_sarif adds security-severity and a security tag" = {
+    xs := sample_findings()
+    body := render_sarif(xs, "1.0.0")
+    assert_eq(report_mentions(body, "\"security-severity\": \"8.0\""), true)
+    assert_eq(report_mentions(body, "\"security\""), true)
+    assert_eq(report_mentions(body, "\"topic\": \"2.1\""), true)
+    assert_eq(report_mentions(body, "\"atlas\": \"AML.T0010.000\""), true)
+}
+
+test "render_sarif adds a hashed partial fingerprint" = {
+    xs := sample_findings()
+    body := render_sarif(xs, "1.0.0")
+    assert_eq(report_mentions(body, "partialFingerprints"), true)
+    assert_eq(report_mentions(body, "lacanFingerprint/v1"), true)
+}
+
+one_int(n: int) -> vec<int> = {
+    out := new()
+    push(out, n + 0)
+    out
+}
+
+one_str(s: str) -> vec<str> = str_vec_push(new(), s)
+
+test "sarif fingerprint survives lines inserted above" = {
+    before := "#!/bin/sh\nrun_installer()\n"
+    after := "#!/bin/sh\n# added\necho hi\n\nrun_installer()\n"
+    path := "/tmp/lacan-sarif-golden.sh"
+    assert_eq(write_file(path, before), true)
+    a := sarif_fingerprints(one_str("AIS008"), one_str(path), one_int(2))
+    assert_eq(write_file(path, after), true)
+    b := sarif_fingerprints(one_str("AIS008"), one_str(path), one_int(5))
+    assert_eq(a[0], b[0])
+    other := sarif_fingerprints(one_str("AIS001"), one_str(path), one_int(5))
+    assert_eq(a[0] == other[0], false)
 }
 
 test "render_text names the check" = {

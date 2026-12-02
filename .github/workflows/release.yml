@@ -111,13 +111,15 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 8.0.4
+            ## 8.1.0
 
-            No new rules. Same `@v8` line. One HIGH rule reports each model load, and drops a false positive.
+            No new rules. Same `@v8` line. Findings, exit codes, and the CLI, JSON, and JUnit output are unchanged. SARIF output is easier for code scanning to track.
 
-            AIS203 reports every unpinned Hugging Face `from_pretrained` call in a Python file. A pinned call in the same file does not hide a later unpinned one. A second unpinned call is its own finding. `trust_remote_code=True` is a finding only on that `from_pretrained` call, and that call is one finding. The same literal on `datasets.load_dataset`, or on any other line, is not a finding. A pinned call that still sets `trust_remote_code=True` stays HIGH. Non-Hugging Face loads stay clean.
+            - Each SARIF result carries `partialFingerprints["lacanFingerprint/v1"]`: a hash of the rule id, the repository-relative path, and the text of the matched line, not its line number. Adding or removing lines above a finding, or re-indenting it, keeps the same fingerprint, so GitHub code scanning does not close and reopen the alert. Identical lines in one file get distinct fingerprints. The fingerprint is a hash only: no path or line text appears in it.
+            - Each SARIF rule carries `properties["security-severity"]` (CRITICAL 9.5, HIGH 8.0, MEDIUM 5.5, LOW 3.0) and the `security` tag, so GitHub sorts alerts by severity. The `topic` and `atlas` properties stay.
+            - CI validates the SARIF output against the SARIF 2.1.0 schema.
 
-            Fixes #30.
+            Part of #143. Per-rule help links and one-line rule descriptions are still open there.
 
             ## GitHub Action
             ```yaml
@@ -132,7 +134,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v8` tracks this release line (`v1`–`v7` remain for earlier rule sets). Pin `version: "8.0.4"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v8` tracks this release line (`v1`–`v7` remain for earlier rule sets). Pin `version: "8.1.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:

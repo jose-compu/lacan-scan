@@ -84,7 +84,7 @@ jobs:
           echo "rustc warning lines: ${warn_count}"
           test "$warn_count" -eq 0
           test -x target/rust/target/debug/lacan
-          ./target/rust/target/debug/lacan --version | grep -F 'lacan 8.0.4'
+          ./target/rust/target/debug/lacan --version | grep -F 'lacan 8.1.0'
           grep -F 'name = "lacan-scan"' target/rust/Cargo.toml
           grep -A1 '\[\[bin\]\]' target/rust/Cargo.toml | grep -F 'name = "lacan"'
 
@@ -93,3 +93,15 @@ jobs:
           set -euo pipefail
           chmod +x scripts/e2e.sh
           ./scripts/e2e.sh
+
+      - name: SARIF schema
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/sarif-venv
+          /tmp/sarif-venv/bin/pip install --quiet 'jsonschema>=4,<5'
+          curl -fsSL --retry 3 -o /tmp/sarif-schema-2.1.0.json \
+            https://raw.githubusercontent.com/oasis-tcs/sarif-spec/ffa72eb4d4d7504ac43736489b0444aff7afdd74/Schemata/sarif-schema-2.1.0.json
+          ./target/rust/target/debug/lacan scan fixtures --fail-on HIGH --output sarif --soft-fail --sarif-file /tmp/fixtures.sarif
+          /tmp/sarif-venv/bin/python scripts/validate_sarif.py /tmp/fixtures.sarif /tmp/sarif-schema-2.1.0.json
+          ./target/rust/target/debug/lacan scan . --fail-on HIGH --output sarif --soft-fail --sarif-file /tmp/self.sarif
+          /tmp/sarif-venv/bin/python scripts/validate_sarif.py /tmp/self.sarif /tmp/sarif-schema-2.1.0.json
