@@ -13,7 +13,7 @@ fi
 
 echo "== version =="
 "$bin" --version | tee /tmp/lacan-e2e-version.txt
-grep -F 'lacan 8.0.4' /tmp/lacan-e2e-version.txt
+grep -F 'lacan 8.1.0' /tmp/lacan-e2e-version.txt
 
 echo "== help =="
 help_out="$("$bin" --help)"
@@ -71,6 +71,12 @@ test -s "$tmp/out.xml"
 grep -q AIS008 "$tmp/out.json"
 grep -q AIS008 "$tmp/out.sarif"
 grep -q AIS008 "$tmp/out.xml"
+grep -q '"lacanFingerprint/v1"' "$tmp/out.sarif"
+grep -q '"security-severity": "8.0"' "$tmp/out.sarif"
+if grep -q 'lacanFingerprint' "$tmp/out.json" "$tmp/out.xml"; then
+  echo "fingerprints must stay out of JSON and JUnit output" >&2
+  exit 1
+fi
 
 echo "== soft-fail exit 0 with findings =="
 set +e

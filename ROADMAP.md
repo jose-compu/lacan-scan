@@ -1,18 +1,18 @@
 # Lacan Scan roadmap
 
-Last updated 1 December 2026, after v8.0.4. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
+Last updated 2 December 2026, after v8.1.0. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
 
 ## Versioning rule
 
 | Bump | Meaning | Example |
 | --- | --- | --- |
 | **MAJOR** | A new attack type or category | v8.0.0 added instruction-file backdoor checks (`AIS701`, `AIS702`) |
-| **MINOR** | New cases for an existing attack type, or new output and Action features | v7.6.0 added experimental `AIS006` |
+| **MINOR** | New cases for an existing attack type, or new output and Action features | v7.6.0 added experimental `AIS006`; v8.1.0 added SARIF fingerprints and `security-severity` |
 | **PATCH** | A false-positive or bug fix. False-positive fixes are bundled into one patch | v8.0.3 closed 15 false-positive reports; v8.0.4 made `AIS203` judge each model load on its own |
 
 New blocking rules arrive only in a major version, so `@v8` never starts failing a mainline after a minor or patch update. Experimental rules report findings but never fail the job. Each issue below names its expected bump.
 
-## Where we are: v8.0.4
+## Where we are: v8.1.0
 
 37 rule ids ship. 23 are blocking at `--fail-on HIGH` or lower; 14 are experimental. Implementation is Crisp plus a Rust shim (regex, tree-sitter for Python and TypeScript, a sandboxed template renderer, binary readers for model files).
 
@@ -25,7 +25,7 @@ New blocking rules arrive only in a major version, so `@v8` never starts failing
 | LLM input and output | `AIS301` model output reaching `eval` or a shell; `AIS302` keyword-only guardrails; `AIS303` and `AIS304` exposed logprobs | `AIS301` is same-function only |
 | Transcripts and infrastructure | `AIS401` secrets in agent transcripts; `AIS501`, `AIS502` preload variables in container and GPU workloads; `AIS504` public model storage buckets | |
 
-Delivery: the GitHub Action (`@v8`, Linux and macOS) and the CLI, with `.lacan.toml` and inline `lacan:skip` suppressions, `--changed-only` for pull requests, JSON, SARIF and JUnit output, and a scan summary on every run (since 8.0.2). The README has a precision baseline for `AIS102`, `AIS104`, and `AIS301` on 20 public repositories (7.2.2, 7.2.3).
+Delivery: the GitHub Action (`@v8`, Linux and macOS) and the CLI, with `.lacan.toml` and inline `lacan:skip` suppressions, `--changed-only` for pull requests, JSON, SARIF and JUnit output, and a scan summary on every run (since 8.0.2). SARIF results carry a stable fingerprint that survives code moving, and rules carry a `security-severity` score (since 8.1.0). The README has a precision baseline for `AIS102`, `AIS104`, and `AIS301` on 20 public repositories (7.2.2, 7.2.3).
 
 Known gaps: no job summary or annotations in the Action, no Windows support, no baseline file, only the first match per pattern is reported, and oversized files and LFS pointers are skipped silently. All are planned below.
 
@@ -51,7 +51,7 @@ These make existing findings easier to trust and act on. None adds a blocking ru
 | `AIS203` severity tiers: remote code without a pinned revision above plain unpinned loads. One finding per call shipped in 8.0.4 | [#115](https://github.com/jose-compu/lacan-scan/issues/115) | MINOR |
 | `AIS008` context-specific message for installers in library code | [#117](https://github.com/jose-compu/lacan-scan/issues/117) | MINOR |
 | Action job summary and inline annotations | [#142](https://github.com/jose-compu/lacan-scan/issues/142) | MINOR |
-| SARIF fingerprints, per-rule help links, `security-severity` | [#143](https://github.com/jose-compu/lacan-scan/issues/143) | MINOR |
+| SARIF per-rule help links and one-line rule descriptions. Fingerprints and `security-severity` shipped in 8.1.0 | [#143](https://github.com/jose-compu/lacan-scan/issues/143) | MINOR |
 | Per-file time budget and reporting for malformed files | [#144](https://github.com/jose-compu/lacan-scan/issues/144) | MINOR |
 
 **Patches** are cut from false-positive reports as they arrive. There are no open false-positive issues today. Publishing 8.x to crates.io is a maintainer task, not a code change: [#128](https://github.com/jose-compu/lacan-scan/issues/128).
