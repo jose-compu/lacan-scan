@@ -570,7 +570,7 @@ Release process for maintainers: see `~/AGENTS.md` (*Lacan Scan release playbook
 
 Tag `v8.0.4` (semver) or any `v8.*.*` tag triggers `.github/workflows/release.yml`, uploads platform tarballs, publishes the GitHub Release, and moves floating tag `v8` → that commit.
 
-See [Milestones](https://github.com/jose-compu/lacan-scan/milestones). Planned releases (v4 and later) are in [ROADMAP.md](ROADMAP.md).
+See [Milestones](https://github.com/jose-compu/lacan-scan/milestones). Planned work is in [ROADMAP.md](ROADMAP.md).
 
 ## License
 
