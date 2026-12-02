@@ -6,7 +6,7 @@
   <title>Lacan Scan — AI safety scanner for Git | GitHub Action &amp; CLI</title>
   <link rel="canonical" href="https://jose-compu.github.io/lacan-scan/" />
   <link rel="alternate" type="text/plain" title="llms.txt" href="https://jose-compu.github.io/lacan-scan/llms.txt" />
-  <meta name="description" content="Lacan Scan is a static AI-safety scanner for Git repositories. Install the GitHub Action jose-compu/lacan-scan@v7 for SARIF code scanning, or the lacan CLI from crates.io. Current release v7.6.0." />
+  <meta name="description" content="Lacan Scan is a static AI-safety scanner for Git repositories. Install the GitHub Action jose-compu/lacan-scan@v8 for SARIF code scanning, or the lacan CLI from crates.io. Current release v8.1.0." />
   <meta name="keywords" content="Lacan Scan, lacan-scan, lacan, AI safety, GitHub Action, SARIF, static analysis, agent security, AIS301, AIS002, crates.io" />
   <meta name="author" content="jose-compu" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
@@ -14,14 +14,14 @@
   <meta property="og:site_name" content="Lacan Scan" />
   <meta property="og:locale" content="en_US" />
   <meta property="og:title" content="Lacan Scan — AI safety scanner for Git" />
-  <meta property="og:description" content="Static AI-safety scanner. GitHub Action jose-compu/lacan-scan@v7 with SARIF, or cargo install lacan-scan. Release v7.6.0." />
+  <meta property="og:description" content="Static AI-safety scanner. GitHub Action jose-compu/lacan-scan@v8 with SARIF, or cargo install lacan-scan. Release v8.1.0." />
   <meta property="og:url" content="https://jose-compu.github.io/lacan-scan/" />
   <meta property="og:image" content="https://jose-compu.github.io/lacan-scan/assets/logo-pages-og.png" />
   <meta property="og:image:alt" content="Lacan Scan brand mark" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Lacan Scan — AI safety scanner for Git" />
-  <meta name="twitter:description" content="Install jose-compu/lacan-scan@v7 for SARIF code scanning, or cargo install lacan-scan." />
+  <meta name="twitter:description" content="Install jose-compu/lacan-scan@v8 for SARIF code scanning, or cargo install lacan-scan." />
   <meta name="twitter:image" content="https://jose-compu.github.io/lacan-scan/assets/logo-pages-og.png" />
   <meta name="theme-color" content="#2E4A3F" />
   <link rel="icon" href="assets/logo-action-icon.png" type="image/png" />
@@ -57,13 +57,13 @@
         "alternateName": ["lacan-scan", "lacan"],
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux, macOS",
-        "softwareVersion": "7.6.0",
+        "softwareVersion": "8.1.0",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://jose-compu.github.io/lacan-scan/",
-        "downloadUrl": "https://github.com/jose-compu/lacan-scan/releases/tag/v7.6.0",
+        "downloadUrl": "https://github.com/jose-compu/lacan-scan/releases/tag/v8.1.0",
         "installUrl": "https://jose-compu.github.io/lacan-scan/install-action.md",
         "codeRepository": "https://github.com/jose-compu/lacan-scan",
-        "description": "Static AI-safety scanner for Git repos. Composite GitHub Action jose-compu/lacan-scan@v7 emits SARIF for code scanning. CLI binary lacan from crates.io package lacan-scan.",
+        "description": "Static AI-safety scanner for Git repos. Composite GitHub Action jose-compu/lacan-scan@v8 emits SARIF for code scanning. CLI binary lacan from crates.io package lacan-scan.",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -75,11 +75,11 @@
         "@type": "HowTo",
         "@id": "https://jose-compu.github.io/lacan-scan/#howto-action",
         "name": "Install Lacan Scan GitHub Action",
-        "description": "Add jose-compu/lacan-scan@v7 so pull requests and main pushes get an AI-safety scan with SARIF upload.",
+        "description": "Add jose-compu/lacan-scan@v8 so pull requests and main pushes get an AI-safety scan with SARIF upload.",
         "totalTime": "PT5M",
         "tool": [
           { "@type": "HowToTool", "name": "GitHub Actions" },
-          { "@type": "HowToTool", "name": "jose-compu/lacan-scan@v7" }
+          { "@type": "HowToTool", "name": "jose-compu/lacan-scan@v8" }
         ],
         "step": [
           {
@@ -119,12 +119,12 @@
     <h1 class="sr-only">Lacan Scan</h1>
     <img class="mark" src="assets/logo-readme.png" alt="Lacan Scan" width="420" />
     <p class="tag">Analyseur de sécurité IA pour dépôts Git</p>
-    <p class="lede">File-trace static scanning for AI and agent risk patterns. Crisp CLI and composite GitHub Action with SARIF output. Current release: <strong>v7.6.0</strong> (<code>@v7</code>) — AIS301 flow, experimental AIS002, AIS104, AIS003, AIS004, AIS006, and AIS009.</p>
+    <p class="lede">File-trace static scanning for AI and agent risk patterns. Crisp CLI and composite GitHub Action with SARIF output. Current release: <strong>v8.1.0</strong> (<code>@v8</code>) — stable SARIF fingerprints and <code>security-severity</code> scores for code scanning. v8 adds blocking checks for backdoors in coding-agent instruction files (AIS701, AIS702).</p>
     <p class="cta">
       <a class="btn" href="#install-action">Install Action</a>
       <a class="btn btn-ghost" href="https://github.com/marketplace/actions/lacan-scan">Marketplace</a>
       <a class="btn btn-ghost" href="https://github.com/jose-compu/lacan-scan">Repository</a>
-      <a class="btn btn-ghost" href="https://github.com/jose-compu/lacan-scan/releases/tag/v7.6.0">Download v7.6.0</a>
+      <a class="btn btn-ghost" href="https://github.com/jose-compu/lacan-scan/releases/tag/v8.1.0">Download v8.1.0</a>
     </p>
     <p class="agent-links">Agents: <a href="llms.txt">llms.txt</a> · <a href="install-action.md">install playbook</a> · <a href="workflows/lacan.yml">workflow YAML</a></p>
   </header>
@@ -141,13 +141,13 @@
       </ol>
       <div class="action-row">
         <img class="action-mark" src="assets/logo-action.png" alt="Lacan Scan Action mark" width="112" height="112" />
-        <pre><code>- uses: jose-compu/lacan-scan@v7
+        <pre><code>- uses: jose-compu/lacan-scan@v8
   with:
     path: .
     fail-on: HIGH
     output: sarif,cli
     sarif-file: lacan.sarif
-    version: "7"
+    version: "8"
     changed-only: ${{ github.event_name == 'pull_request' }}
     changed-base: ${{ github.event.pull_request.base.sha }}
 - uses: github/codeql-action/upload-sarif@v4
@@ -156,7 +156,7 @@
     sarif_file: lacan.sarif
     category: lacan</code></pre>
       </div>
-      <p class="note">Full workflow (including <code>on:</code>, <code>permissions</code>, and <code>checkout</code> with <code>fetch-depth: 0</code>): <a href="workflows/lacan.yml">workflows/lacan.yml</a>. Pin Action <code>@v7</code> and binary <code>version: "7"</code> (or <code>"7.6.0"</code> for a fixed artifact). Earlier rule lines remain on <code>@v1</code>–<code>@v6</code>. Skip a false positive with <code>.lacan.toml</code> or <code># lacan:skip=AIS008:reason</code>. Experimental rules report and never fail the job.</p>
+      <p class="note">Full workflow (including <code>on:</code>, <code>permissions</code>, and <code>checkout</code> with <code>fetch-depth: 0</code>): <a href="workflows/lacan.yml">workflows/lacan.yml</a>. Pin Action <code>@v8</code> and binary <code>version: "8"</code> (or <code>"8.1.0"</code> for a fixed artifact). Earlier rule lines remain on <code>@v1</code>–<code>@v6</code>. Skip a false positive with <code>.lacan.toml</code> or <code># lacan:skip=AIS008:reason</code>. Experimental rules report and never fail the job.</p>
       <p class="aside">
         <img class="badge" src="assets/logo-action-badge.png" alt="Lacan Scan badge" width="280" />
       </p>
@@ -246,6 +246,20 @@ lacan scan . --skip-rules AIS102</code></pre>
       <p class="prose">Hand-scored noise and large-repo timing for issue #4 are in the <a href="https://github.com/jose-compu/lacan-scan/blob/main/README.md#precision-baseline-14-november-2026">README precision baseline (14 November 2026)</a> in release <strong>v7.2.2</strong>. <strong>v7.6.0</strong> adds experimental AIS006 (MCP unpinned or remote launch in <code>mcp.json</code> and related configs; never fails the job). <strong>v7.5.0</strong> adds experimental AIS009 (committed <code>authorized_keys</code>, shell startup files, and crontabs; never fails the job). <strong>v7.4.0</strong> adds experimental AIS004 (npm install hooks and <code>setup.py</code> <code>cmdclass</code>; never fails the job). <strong>v7.3.0</strong> adds experimental AIS003 (VS Code <code>folderOpen</code> tasks; never fails the job). <strong>v7.2.3</strong> narrows AIS102: no bare <code>system prompt:</code> label; HIGH only on the matched line inside an HTML comment or <code>alt=</code> attribute.</p>
     </section>
 
+    <section id="detectors-v8" aria-labelledby="detectors-v8-heading">
+      <h2 id="detectors-v8-heading">v8 detectors and 8.1.0</h2>
+      <p class="prose"><strong>v8.1.0</strong> changes the SARIF report only; findings and exit codes are the same. Each result carries <code>partialFingerprints["lacanFingerprint/v1"]</code>, a hash of the rule id, the repository-relative path, and the text of the flagged line (not its line number), so adding lines above a finding does not close and reopen the code-scanning alert. Each rule carries a <code>security-severity</code> score (CRITICAL 9.5, HIGH 8.0, MEDIUM 5.5, LOW 3.0). To pin it, use <code>version: "8.1.0"</code>.</p>
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS701</code></td><td>HIGH</td><td>An HTML comment in an agent instruction file (<code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>.cursorrules</code>, Copilot instructions) that tells the reader not to mention it and also contains a URL or a secret read</td></tr>
+          <tr><td><code>AIS702</code></td><td>HIGH</td><td>An instruction file that tells the agent to insert a network call</td></tr>
+        </tbody>
+      </table>
+    </section>
+
     <section id="detectors-v7" aria-labelledby="detectors-v7-heading">
       <h2 id="detectors-v7-heading">v7 detectors</h2>
       <table class="releases">
@@ -292,6 +306,7 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><th>Major</th><th>Action</th><th>Highlights</th></tr>
         </thead>
         <tbody>
+          <tr><td>v8</td><td><code>@v8</code></td><td>8.1.0 stable SARIF fingerprints and <code>security-severity</code>; 8.0.4 AIS203 reports each Hugging Face model load; 8.0.3 false-positive fixes; 8.0.2 scan summary line; 8.0.0 AIS701 / AIS702 instruction-file backdoors</td></tr>
           <tr><td>v7</td><td><code>@v7</code></td><td>7.6.0 experimental AIS006; 7.5.0 experimental AIS009; 7.4.0 experimental AIS004; 7.3.0 experimental AIS003; 7.2.3 AIS102 patch; 7.2.2 precision baseline; 7.2.1 fixture patch; 7.2.0 experimental AIS104; 7.1.0 experimental AIS002; 7.0.0 AIS301 flow</td></tr>
           <tr><td>v6</td><td><code>@v6</code></td><td>6.1.0 adds experimental AIS107, AIS110, AIS205–207, AIS211; 6.0.0 shipped AIS208–210, AIS304</td></tr>
           <tr><td>v5</td><td><code>@v5</code></td><td>AIS106 / AIS108 / AIS109; crates.io <code>lacan-scan</code></td></tr>

@@ -18,13 +18,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: jose-compu/lacan-scan@v7
+      - uses: jose-compu/lacan-scan@v8
         with:
           path: .
           fail-on: HIGH
           output: sarif,cli
           sarif-file: lacan.sarif
-          version: "7"
+          version: "8"
           changed-only: ${{ github.event_name == 'pull_request' }}
           changed-base: ${{ github.event.pull_request.base.sha }}
       - uses: github/codeql-action/upload-sarif@v4
