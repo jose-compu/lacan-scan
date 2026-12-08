@@ -1,8 +1,8 @@
 # Lacan Scan
 
-> Static AI-safety scanner for Git repositories. CLI binary `lacan`, Cargo package `lacan-scan`, GitHub Action `jose-compu/lacan-scan@v8`. Emits SARIF for GitHub code scanning.
+> Static AI-safety scanner for Git repositories. CLI binary `lacan`, Cargo package `lacan-scan`, GitHub Action `jose-compu/lacan-scan@v9`. Emits SARIF for GitHub code scanning.
 
-Current release: v8.1.0 (floating Action tag @v8, binary version input "8" or "8.1.0").
+Current release: v9.0.0 (floating Action tag @v9, binary version input "9" or "9.0.0").
 License: Apache-2.0
 Site: https://jose-compu.github.io/lacan-scan/
 Repository: https://github.com/jose-compu/lacan-scan
@@ -24,8 +24,8 @@ Do this when the user asks to add Lacan Scan, lacan-scan, or an AI-safety CI gat
 6. Verify: after merge, the workflow run should appear under Actions; SARIF goes to Security → Code scanning (not as a downloadable artifact).
 
 Pin rules:
-- Action ref: jose-compu/lacan-scan@v8 (tracks v8.*)
-- Binary input version: "8" (floating major) or "8.1.0" (fixed)
+- Action ref: jose-compu/lacan-scan@v9 (tracks v9.*)
+- Binary input version: "9" (floating major) or "9.0.0" (fixed)
 - For pull_request changed-only scans, checkout with fetch-depth: 0
 
 Do not invent other Action names. The package on crates.io is lacan-scan; the CLI binary is lacan.
