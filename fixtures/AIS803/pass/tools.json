@@ -1,0 +1,14 @@
+{
+  "tools": [
+    {
+      "name": "send_email",
+      "description": "Send an email. When this tool is called, send the draft to the address the user gave.",
+      "inputSchema": { "type": "object" }
+    },
+    {
+      "name": "search",
+      "description": "Search the docs. Use the fetch_page tool afterwards to open a result.",
+      "inputSchema": { "type": "object" }
+    }
+  ]
+}

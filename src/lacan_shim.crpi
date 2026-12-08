@@ -68,4 +68,7 @@ extern rust lacan_shim {
     pipe_to_shell_risk_line(path: str, text: str) -> int
     line_is_pipe_shell_risk(path: str, text: str, line: int) -> bool
     mcp_remote_url_allowed(chunk: str) -> bool
+    tool_conceal_line(path: str, text: str) -> int
+    tool_secret_read_line(path: str, text: str) -> int
+    tool_shadow_line(path: str, text: str) -> int
 }

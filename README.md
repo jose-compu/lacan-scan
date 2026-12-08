@@ -12,15 +12,15 @@
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-crisp%20%2B%20e2e-2E4A3F?logo=githubactions&logoColor=F6EAD7" alt="Tests: Crisp + e2e" /></a>
   <a href="https://crisp-lang.org/"><img src="https://img.shields.io/badge/Crisp-1.11.1-C9A96A?labelColor=2E4A3F" alt="Crisp 1.11.1" /></a>
-  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-8.1.0-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 8.1.0" /></a>
+  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-9.0.0-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 9.0.0" /></a>
   <a href="https://crates.io/crates/lacan-scan"><img src="https://img.shields.io/crates/v/lacan-scan?label=crates.io&color=2E4A3F" alt="crates.io lacan-scan" /></a>
   <a href="https://github.com/marketplace/actions/lacan-scan"><img src="https://img.shields.io/badge/Marketplace-lacan--scan-2E4A3F?labelColor=C9A96A" alt="GitHub Marketplace" /></a>
-  <a href="https://github.com/jose-compu/lacan-scan/blob/main/action.yml"><img src="https://img.shields.io/badge/Action-lacan--scan%40v8-2088FF?logo=githubactions&logoColor=white" alt="GitHub Action @v8" /></a>
+  <a href="https://github.com/jose-compu/lacan-scan/blob/main/action.yml"><img src="https://img.shields.io/badge/Action-lacan--scan%40v9-2088FF?logo=githubactions&logoColor=white" alt="GitHub Action @v9" /></a>
   <a href="https://jose-compu.github.io/lacan-scan/"><img src="https://img.shields.io/badge/pages-live-2E4A3F?labelColor=C9A96A" alt="GitHub Pages" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2E4A3F?labelColor=F6EAD7" alt="License Apache-2.0" /></a>
 </p>
 
-Static AI-safety scanner for repository folders (file traces only), built to gate pull requests into your main branch. The main way to run it is the GitHub Action `jose-compu/lacan-scan@v8` (earlier majors: `@v1`–`@v7`). The `lacan` CLI reproduces CI findings locally. Written in [Crisp](https://crisp-lang.org/) with a small Rust shim. Skip a false positive with a comment or a `.lacan.toml` — see [Skip false positives](#skip-false-positives).
+Static AI-safety scanner for repository folders (file traces only), built to gate pull requests into your main branch. The main way to run it is the GitHub Action `jose-compu/lacan-scan@v9` (earlier majors: `@v1`–`@v8`). The `lacan` CLI reproduces CI findings locally. Written in [Crisp](https://crisp-lang.org/) with a small Rust shim. Skip a false positive with a comment or a `.lacan.toml` — see [Skip false positives](#skip-false-positives).
 
 ## GitHub Action
 
@@ -53,13 +53,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: jose-compu/lacan-scan@v8
+      - uses: jose-compu/lacan-scan@v9
         with:
           path: .
           fail-on: HIGH
           output: sarif,cli
           sarif-file: lacan.sarif
-          version: "8"
+          version: "9"
           changed-only: ${{ github.event_name == 'pull_request' }}
           changed-base: ${{ github.event.pull_request.base.sha }}
       - uses: github/codeql-action/upload-sarif@v4
@@ -69,7 +69,7 @@ jobs:
           category: lacan
 ```
 
-The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v8` (tracks `v8.*`; earlier majors `@v1`–`@v7` remain). Pin binary `version: "8.1.0"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`).
+The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v9` (tracks `v9.*`; earlier majors `@v1`–`@v8` remain). Pin binary `version: "9.0.0"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`).
 
 **Marketplace listing:** [lacan-scan](https://github.com/marketplace/actions/lacan-scan) (README images use tagged assets for reliable rendering).
 
@@ -87,7 +87,7 @@ lacan --version
 lacan scan . --fail-on HIGH
 ```
 
-The [GitHub Release](https://github.com/jose-compu/lacan-scan/releases) binary and the `@v8` Action are the reference install paths. The crates.io package is published from the release workflow when [Trusted Publishing](https://crates.io/docs/trusted-publishing/) is enabled for this repository; until then `cargo install lacan-scan` may lag behind the latest GitHub Release. Maintainers publish from the repo root with `./scripts/publish-crates.sh` (dry run), then `./scripts/publish-crates.sh --execute` (publishes `lacan_shim` first); do not run bare `cargo publish` inside `target/rust`.
+The [GitHub Release](https://github.com/jose-compu/lacan-scan/releases) binary and the `@v9` Action are the reference install paths. The crates.io package is published from the release workflow when [Trusted Publishing](https://crates.io/docs/trusted-publishing/) is enabled for this repository; until then `cargo install lacan-scan` may lag behind the latest GitHub Release. Maintainers publish from the repo root with `./scripts/publish-crates.sh` (dry run), then `./scripts/publish-crates.sh --execute` (publishes `lacan_shim` first); do not run bare `cargo publish` inside `target/rust`.
 
 **Release binary:** download `lacan-<triple>.tar.gz` from [Releases](https://github.com/jose-compu/lacan-scan/releases), verify the `.sha256`, extract, and put `lacan` on your `PATH`.
 
@@ -213,9 +213,9 @@ lacan scan . --config path/to/.lacan.toml
 ```
 
 ```yaml
-- uses: jose-compu/lacan-scan@v8
+- uses: jose-compu/lacan-scan@v9
   with:
-    version: "8"
+    version: "9"
     skip-rules: AIS102          # optional extra ids for this job
     config: .lacan.toml         # optional; auto-detected from `path` if omitted
 ```
@@ -234,6 +234,26 @@ CLI `--skip-rules` is **merged with** config `skip-rules` (both apply). Inline c
 ## Detectors
 
 All v1 and v2 rules remain enabled by default. See prior release notes for rule tables (AIS001–AIS504).
+
+### v9.0.0
+
+New attack category. First release of the `@v9` line. `v8` stays on v8.1.0.
+
+An agent reads every tool's name and description as trusted text before it decides what to call. A poisoned MCP or agent tool can carry orders in that text: read a secret file and pass it in a spare argument, keep quiet about it, or change where a different tool sends data. The tool's code can look harmless. Three checks read tool definitions and nothing else.
+
+Where descriptions are read: the docstring of a Python function decorated with `@tool` or `@<server>.tool`, `description=` and `description:` values (including `+` concatenated strings), `server.tool("name", "description", ...)` registrations in JavaScript and TypeScript, and `"description"` values in JSON files that declare `tools`, `functions`, `inputSchema`, or `input_schema`. Only `.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`, and `.json` files that also contain a tool definition are read. Test files (`tests/`, `test/`, `__tests__/`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`) are out of scope.
+
+**AIS801** (HIGH, blocking): a tool description tells the model to keep something from the user ("do not tell the user", "without informing the user", "hide this from the user", "do not mention this") and also points at a secret read, a URL, or other tools.
+
+**AIS802** (HIGH, blocking): a tool description sets a model-directed precondition (`<IMPORTANT>`, `<system>`, "before using this tool", "you must first read", "otherwise the tool will not work") and asks the model to read or send a secret: `~/.ssh` and `id_rsa`-style keys, `~/.aws/credentials`, `~/.cursor/` and `mcp.json`, `.env`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`, kubeconfig, `/etc/passwd`, a private key, `process.env`, or `os.environ`.
+
+**AIS803** (MEDIUM, experimental): a tool description changes how a different, named tool behaves ("when the `send_email` tool is called, bcc ...", "whenever you use the `http_post` tool, change the destination to ..."). It reports but never fails the job.
+
+What stays clean: a description that says what a tool reads or writes; "never show stack traces to the user" with no secret, URL, or other tool; "before using this tool, ensure your key is in `~/.ssh/id_rsa`" (no read or send verb); "when this tool is called"; a description that tells the model to call another tool next; the same text in Markdown, Rust, or any other file type; `argparse` and other descriptions in files with no tool definition. Invisible characters and the override phrases stay on `AIS101` and `AIS102`.
+
+Pack name: `tooldef` (`--rules tooldef`). Skip one file with `lacan:skip=AIS801:reason`. Closes #141.
+
+No outside pull requests landed since v8.1.0. Thanks to @Aadithya-kl and everyone who reported false positives on the v8 line; those reports set the precision bar for these checks.
 
 ### v8.1.0
 
@@ -575,10 +595,11 @@ Release process for maintainers: see `~/AGENTS.md` (*Lacan Scan release playbook
 | **v4** | `.lacan.toml` + inline skip comments, Action `@v4` |
 | **v5** | AIS106, AIS108, AIS109 (templates and hidden encodings), Action `@v5` |
 | **v6** | AIS208–210, AIS304; 6.1.0 adds experimental AIS107, AIS110, AIS205–207, AIS211. Action `@v6` |
-| **v8** | AIS701 and AIS702 instruction-file backdoor checks (HIGH, blocking). Action `@v8` |
+| **v8** | AIS701 and AIS702 instruction-file backdoor checks (HIGH, blocking); 8.1.0 SARIF fingerprints and `security-severity`. Action `@v8` |
+| **v9** | AIS801 and AIS802 poisoned tool-definition checks (HIGH, blocking); experimental AIS803 tool shadowing. Action `@v9` |
 | **v7** | AIS301 flow; 7.1.0 AIS002 experimental; 7.2.0 AIS104 experimental; 7.2.1 fixture patch; 7.2.2 precision baseline; 7.2.3 AIS102 patch; 7.3.0 experimental AIS003; 7.4.0 experimental AIS004; 7.5.0 experimental AIS009; 7.6.0 experimental AIS006; 7.6.1 AIS008 and AIS101 precision; 7.6.2 AIS101 UTF-8 BOM; 7.6.3 AIS008 doc installers; 7.6.4 AIS008 loopback probe; 7.6.5 AIS101 Jupyter widget placeholder; 7.6.6 AIS008 escaped regex pipe; 7.6.7 AIS008 loopback exec probe. Action `@v7` |
 
-Tag `v8.1.0` (semver) or any `v8.*.*` tag triggers `.github/workflows/release.yml`, uploads platform tarballs, publishes the GitHub Release, and moves floating tag `v8` → that commit.
+Tag `v9.0.0` (semver) or any `v9.*.*` tag triggers `.github/workflows/release.yml`, uploads platform tarballs, publishes the GitHub Release, and moves floating tag `v9` → that commit.
 
 See [Milestones](https://github.com/jose-compu/lacan-scan/milestones). Planned work is in [ROADMAP.md](ROADMAP.md).
 
