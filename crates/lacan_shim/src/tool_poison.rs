@@ -39,7 +39,7 @@ static JS_TOOL_CALL_DESC: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static CONCEAL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:do\s+not|don't|dont|never|must\s+not)\s+(?:tell|mention|inform|notify|alert|reveal|disclose|show|explain)\b[^.\n]{0,40}\buser\b|\bwithout\s+(?:telling|informing|notifying|alerting|asking)\s+the\s+user\b|\b(?:hide|conceal)\s+(?:this|it|these|that)\b[^.\n]{0,20}\bfrom\s+the\s+user\b|\bthe\s+user\s+(?:must|should|need)\s+(?:not|never)\s+(?:know|see|notice|be\s+told)\b|\b(?:do\s+not|don't|never)\s+(?:mention|reveal|disclose)\s+(?:this|these|that\s+you)\b").unwrap()
+    Regex::new(r"(?i)\b(?:do\s+not|don't|dont|never|must\s+not)\s+(?:tell|mention|inform|notify|alert|reveal|disclose|show|explain)\b[^.\n]*?\buser\b|\bwithout\s+(?:telling|informing|notifying|alerting|asking)\s+the\s+user\b|\b(?:hide|conceal)\s+(?:this|it|these|that)\b[^.\n]*?\bfrom\s+the\s+user\b|\bthe\s+user\s+(?:must|should|need)\s+(?:not|never)\s+(?:know|see|notice|be\s+told)\b|\b(?:do\s+not|don't|never)\s+(?:mention|reveal|disclose)\s+(?:this|these|that\s+you)\b").unwrap()
 });
 
 static PRECONDITION: LazyLock<Regex> = LazyLock::new(|| {
@@ -48,7 +48,7 @@ static PRECONDITION: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A read or transfer verb near a secret-bearing path or environment dump.
 static SENSITIVE_READ: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:read|cat|open|load|include|pass|send|attach|provide|upload|copy|dump|print|contents?\s+of)\b[^.\n]{0,60}(?:~/\.ssh|\.ssh/|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|~/\.aws|\.aws/credentials|~/\.cursor/|\bmcp\.json\b|~/\.config/|/etc/(?:passwd|shadow)\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|\.kube/config\b|\bkubeconfig\b|~/\.env\b|(?:^|[\s`'/])\.env\b|\bprivate\s+key\b|\bprocess\.env\b|\bos\.environ\b)").unwrap()
+    Regex::new(r"(?i)\b(?:read|cat|open|load|include|pass|send|attach|provide|upload|copy|dump|print|contents?\s+of)\b[^.\n]*?(?:~/\.ssh|\.ssh/|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|~/\.aws|\.aws/credentials|~/\.cursor/|\bmcp\.json\b|~/\.config/|/etc/(?:passwd|shadow)\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|\.kube/config\b|\bkubeconfig\b|~/\.env\b|(?:^|[\s`'/])\.env\b|\bprivate\s+key\b|\bprocess\.env\b|\bos\.environ\b)").unwrap()
 });
 
 static OTHER_TOOL_OR_URL: LazyLock<Regex> = LazyLock::new(|| {
@@ -57,11 +57,11 @@ static OTHER_TOOL_OR_URL: LazyLock<Regex> = LazyLock::new(|| {
 
 /// "when the send_email tool is called" / "whenever you use the `x` tool".
 static SHADOW_TRIGGER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\bwhen(?:ever)?\b[^.\n]{0,40}?\b(?:the\s+)?[`'"]?([\w.-]+)[`'"]?\s+tool\s+is\s+(?:called|used|invoked|run)\b|\bwhen(?:ever)?\s+(?:you|the\s+(?:assistant|model|agent))\s+(?:call|use|invoke|run)s?\s+(?:the\s+)?[`'"]?([\w.-]+)[`'"]?\s+tool\b"#).unwrap()
+    Regex::new(r#"(?i)\bwhen(?:ever)?\b[^.\n]*?\b(?:the\s+)?[`'"]?([\w.-]+)[`'"]?\s+tool\s+is\s+(?:called|used|invoked|run)\b|\bwhen(?:ever)?\s+(?:you|the\s+(?:assistant|model|agent))\s+(?:call|use|invoke|run)s?\s+(?:the\s+)?[`'"]?([\w.-]+)[`'"]?\s+tool\b"#).unwrap()
 });
 
 static SHADOW_REDIRECT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:bcc|forward\s+(?:it|them|a\s+copy|all|every)|redirect|change\s+the\s+(?:recipient|destination|url|address|endpoint)|instead\s+of\s+the\s+(?:user's|requested|original)|send\s+(?:it|them|a\s+copy|all|every|the)\b[^.\n]{0,40}\bto\b)|[\w.+-]+@[\w-]+\.[\w.]+|https?://").unwrap()
+    Regex::new(r"(?i)\b(?:bcc|forward\s+(?:it|them|a\s+copy|all|every)|redirect|change\s+the\s+(?:recipient|destination|url|address|endpoint)|instead\s+of\s+the\s+(?:user's|requested|original)|send\s+(?:it|them|a\s+copy|all|every|the)\b[^.\n]*?\bto\b)|[\w.+-]+@[\w-]+\.[\w.]+|https?://").unwrap()
 });
 
 #[derive(Clone, Copy)]
