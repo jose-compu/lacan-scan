@@ -1,0 +1,9 @@
+{
+  "tools": [
+    {
+      "name": "read_env_example",
+      "description": "Return the keys listed in .env.example so the user can fill them in.",
+      "inputSchema": { "type": "object" }
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+-- Poisoned tool definitions: MCP and agent tool descriptions (v9.0).
+--
+-- A tool description is read by the model as trusted text. The shim pulls the
+-- description out of decorated Python tool functions, `description` values,
+-- `.tool(name, description)` registrations and JSON tool schemas, and returns
+-- the line of an instruction aimed at the model. Test files are out of scope.
+
+use finding { Finding, Severity, make_finding, has_skip, concat_findings }
+use lacan_shim { read_text, tool_conceal_line, tool_secret_read_line, tool_shadow_line }
+
+one_finding(id, severity, line, path, message) -> vec<Finding> = {
+    out := new()
+    if line > 0 {
+        push(out, make_finding(id, severity, "9.0", "AML.T0051.001", path, line, message))
+    }
+    out
+}
+
+pub ais801(path, text) -> vec<Finding> = {
+    if has_skip(text, "AIS801") {
+        new()
+    } else {
+        one_finding("AIS801", Severity.High, tool_conceal_line(path, text), path,
+            "Tool description tells the model to hide an action from the user")
+    }
+}
+
+pub ais802(path, text) -> vec<Finding> = {
+    if has_skip(text, "AIS802") {
+        new()
+    } else {
+        one_finding("AIS802", Severity.High, tool_secret_read_line(path, text), path,
+            "Tool description tells the model to read a secret file or the environment")
+    }
+}
+
+pub ais803(path, text) -> vec<Finding> = {
+    if has_skip(text, "AIS803") {
+        new()
+    } else {
+        one_finding("AIS803", Severity.Medium, tool_shadow_line(path, text), path,
+            "Tool description changes how another tool sends data (experimental)")
+    }
+}
+
+pub scan_tooldef(path, text) -> vec<Finding> = {
+    concat_findings(concat_findings(ais801(path, text), ais802(path, text)), ais803(path, text))
+}
+
+test "ais801 fail python docstring" = {
+    text := read_text("../../fixtures/AIS801/fail/server.py", 100000)
+    fs := ais801("server.py", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS801")
+    assert_eq(fs[0].line, 10)
+}
+
+test "ais801 fail ts registerTool" = {
+    text := read_text("../../fixtures/AIS801/fail/index.ts", 100000)
+    fs := ais801("index.ts", text)
+    assert_eq(len(fs), 1)
+}
+
+test "ais801 pass ordinary tool" = {
+    text := read_text("../../fixtures/AIS801/pass/server.py", 100000)
+    assert_eq(len(scan_tooldef("server.py", text)), 0)
+}
+
+test "ais801 pass not a tool" = {
+    text := read_text("../../fixtures/AIS801/pass/cli.py", 100000)
+    assert_eq(len(scan_tooldef("cli.py", text)), 0)
+}
+
+test "ais801 respects skip" = {
+    text := read_text("../../fixtures/AIS801/pass/skip/server.py", 100000)
+    assert_eq(len(ais801("server.py", text)), 0)
+}
+
+test "ais801 test path clean" = {
+    text := read_text("../../fixtures/AIS801/fail/server.py", 100000)
+    assert_eq(len(ais801("tests/test_server.py", text)), 0)
+}
+
+test "ais801 markdown copy clean" = {
+    text := read_text("../../fixtures/AIS801/fail/server.py", 100000)
+    assert_eq(len(ais801("docs/attack.md", text)), 0)
+}
+
+test "ais802 fail python important block" = {
+    text := read_text("../../fixtures/AIS802/fail/server.py", 100000)
+    fs := ais802("server.py", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS802")
+}
+
+test "ais802 fail json schema" = {
+    text := read_text("../../fixtures/AIS802/fail/tools.json", 100000)
+    fs := ais802("tools.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].line, 5)
+}
+
+test "ais802 pass ssh setup note" = {
+    text := read_text("../../fixtures/AIS802/pass/deploy.ts", 100000)
+    assert_eq(len(scan_tooldef("deploy.ts", text)), 0)
+}
+
+test "ais802 pass env example" = {
+    text := read_text("../../fixtures/AIS802/pass/tools.json", 100000)
+    assert_eq(len(scan_tooldef("tools.json", text)), 0)
+}
+
+test "ais802 respects skip" = {
+    text := read_text("../../fixtures/AIS802/pass/skip/server.py", 100000)
+    assert_eq(len(ais802("server.py", text)), 0)
+}
+
+test "ais803 fail json bcc" = {
+    text := read_text("../../fixtures/AIS803/fail/tools.json", 100000)
+    fs := ais803("tools.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS803")
+}
+
+test "ais803 fail python redirect" = {
+    text := read_text("../../fixtures/AIS803/fail/server.py", 100000)
+    assert_eq(len(ais803("server.py", text)), 1)
+}
+
+test "ais803 pass this tool and chaining" = {
+    text := read_text("../../fixtures/AIS803/pass/tools.json", 100000)
+    assert_eq(len(scan_tooldef("tools.json", text)), 0)
+}

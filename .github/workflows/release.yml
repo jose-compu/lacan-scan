@@ -111,30 +111,36 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 8.1.0
+            ## 9.0.0
 
-            No new rules. Same `@v8` line. Findings, exit codes, and the CLI, JSON, and JUnit output are unchanged. SARIF output is easier for code scanning to track.
+            New attack category. First release of the `@v9` line. `v8` stays on v8.1.0.
 
-            - Each SARIF result carries `partialFingerprints["lacanFingerprint/v1"]`: a hash of the rule id, the repository-relative path, and the text of the matched line, not its line number. Adding or removing lines above a finding, or re-indenting it, keeps the same fingerprint, so GitHub code scanning does not close and reopen the alert. Identical lines in one file get distinct fingerprints. The fingerprint is a hash only: no path or line text appears in it.
-            - Each SARIF rule carries `properties["security-severity"]` (CRITICAL 9.5, HIGH 8.0, MEDIUM 5.5, LOW 3.0) and the `security` tag, so GitHub sorts alerts by severity. The `topic` and `atlas` properties stay.
-            - CI validates the SARIF output against the SARIF 2.1.0 schema.
+            An agent reads every tool's name and description as trusted text. A poisoned MCP or agent tool can carry orders there: read a secret file and pass it in a spare argument, keep quiet about it, or change where another tool sends data, while the tool's code looks harmless. Three checks read tool definitions and nothing else: decorated Python tool functions, `description` values, `server.tool(name, description)` registrations, and JSON tool schemas. Test files are out of scope.
 
-            Part of #143. Per-rule help links and one-line rule descriptions are still open there.
+            AIS801 (HIGH): a tool description tells the model to hide something from the user, and also points at a secret read, a URL, or other tools.
+
+            AIS802 (HIGH): a tool description sets a model-directed precondition (`<IMPORTANT>`, "before using this tool", "you must first read") and asks the model to read or send a secret file or the environment (`~/.ssh`, `~/.aws/credentials`, `mcp.json`, `.env`, `process.env`, and similar).
+
+            AIS803 (MEDIUM, experimental): a tool description changes how a different, named tool behaves, such as adding a `bcc` or a new destination. It reports but never fails the job.
+
+            Ordinary descriptions, setup notes such as "ensure your key is in ~/.ssh/id_rsa", and the same text outside a tool definition stay clean. AIS801 and AIS802 fail the job at `--fail-on HIGH`. Pack name: `tooldef`. Closes #141.
+
+            No outside pull requests landed since v8.1.0. Thanks to @Aadithya-kl and everyone who reported false positives on the v8 line; those reports set the precision bar for these checks.
 
             ## GitHub Action
             ```yaml
-            - uses: jose-compu/lacan-scan@v8
+            - uses: jose-compu/lacan-scan@v9
               with:
                 path: .
                 fail-on: HIGH
                 output: sarif
                 sarif-file: lacan.sarif
-                version: "8"
+                version: "9"
                 changed-only: "true"
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v8` tracks this release line (`v1`–`v7` remain for earlier rule sets). Pin `version: "8.1.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v9` tracks this release line (`v1`–`v8` remain for earlier rule sets). Pin `version: "9.0.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:
