@@ -1,0 +1,248 @@
+# Daily safety net on main (03:00 UTC, or on demand):
+#   1. the full test matrix (PRs, pushes and releases run only affected jobs);
+#   2. the scanner performance benchmark: main vs the latest release on three
+#      pinned corpora, 5 alternating runs each, median wall time + peak RSS.
+# Both are skipped when main has not changed since the last successful daily
+# run. A regression above 10% fails the run and opens or updates an issue
+# labeled `performance`.
+name: ci-daily
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Run even if main has not changed since the last successful daily run
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-daily
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  BENCH_RUNS: 5
+  BENCH_THRESHOLD: 10
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+      baseline: ${{ steps.check.outputs.baseline }}
+    steps:
+      - name: Skip when main is unchanged since the last successful daily run
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          baseline="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          echo "baseline release: ${baseline}"
+          echo "baseline=${baseline}" >> "$GITHUB_OUTPUT"
+          last="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci-daily.yml/runs" \
+            -f branch=main -f status=success -f per_page=1 --jq '.workflow_runs[0].head_sha // ""')"
+          echo "main: ${GITHUB_SHA}; last successful daily run: ${last:-none}"
+          if [ "$FORCE" = "true" ] || [ "$last" != "$GITHUB_SHA" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main unchanged: skip tests and benchmark"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  tests:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+
+  build:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@532739a547c01aa70c7d8df1c06fd72b37f86102 # 1.90.0
+      - name: Restore Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-bench-release-crisp-1.11.1-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-bench-release-crisp-1.11.1-rust-1.90.0-
+      - name: Install Crisp 1.11.1
+        run: |
+          set -euo pipefail
+          if ! command -v crisp >/dev/null 2>&1 || ! crisp --version | grep -q '1\.11\.1'; then
+            cargo install crisp-lang --locked --version 1.11.1 --force
+          fi
+      - name: Release build of main
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build.sh scripts/fix-emitted-cargo.sh
+          ./scripts/build.sh release
+      - name: Save Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-bench-release-crisp-1.11.1-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lacan-main
+          path: target/rust/target/release/lacan
+          retention-days: 7
+
+  bench:
+    name: bench (${{ matrix.name }})
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Corpora are pinned to fixed commits so runs stay comparable.
+          - name: lacan-scan
+            repo: jose-compu/lacan-scan
+            sha: 39974b64592e00af4174fc35ff0163d35b0d5156
+          - name: langchain
+            repo: langchain-ai/langchain
+            sha: f52d748abe5d74780004cdbf5824a79be329e8c5
+          - name: llama_index
+            repo: run-llama/llama_index
+            sha: 6c0bca0a5ec8d7e7d94ada51ed24e73c0c4268ba
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lacan-main
+          path: /tmp/new
+      - name: Download baseline release binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.baseline }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/old && cd /tmp/old
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            -p 'lacan-x86_64-unknown-linux-gnu.tar.gz' -p 'lacan-x86_64-unknown-linux-gnu.tar.gz.sha256'
+          sha256sum -c lacan-x86_64-unknown-linux-gnu.tar.gz.sha256
+          tar -xzf lacan-x86_64-unknown-linux-gnu.tar.gz
+          chmod +x /tmp/old/lacan /tmp/new/lacan
+          /tmp/old/lacan --version
+          /tmp/new/lacan --version
+      - name: Cache corpus
+        id: corpus
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: /tmp/corpus
+          key: bench-corpus-${{ matrix.name }}-${{ matrix.sha }}
+      - name: Shallow clone corpus at the pinned commit
+        if: steps.corpus.outputs.cache-hit != 'true'
+        env:
+          REPO: ${{ matrix.repo }}
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          git init -q /tmp/corpus
+          git -C /tmp/corpus fetch -q --depth 1 "https://github.com/${REPO}.git" "$SHA"
+          git -C /tmp/corpus checkout -q FETCH_HEAD
+          rm -rf /tmp/corpus/.git
+      - name: Benchmark
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/bench_daily.py run --old /tmp/old/lacan --new /tmp/new/lacan \
+            --corpus /tmp/corpus --name "$NAME" --runs "$BENCH_RUNS" --out "bench-${NAME}.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-${{ matrix.name }}
+          path: bench-${{ matrix.name }}.json
+          retention-days: 90
+
+  report:
+    needs: [gate, bench]
+    if: always() && needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: bench-*
+          merge-multiple: true
+          path: results
+      - name: Summarize and check the threshold
+        id: report
+        env:
+          BASELINE: ${{ needs.gate.outputs.baseline }}
+          BENCH_RESULT: ${{ needs.bench.result }}
+        run: |
+          set -uo pipefail
+          short="${GITHUB_SHA:0:7}"
+          if ! ls results/bench-*.json >/dev/null 2>&1; then
+            echo "No benchmark results (bench: ${BENCH_RESULT})." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          python3 scripts/bench_daily.py report results/bench-*.json \
+            --threshold "$BENCH_THRESHOLD" --old-label "$BASELINE" --new-label "main@${short}" \
+            --summary "$GITHUB_STEP_SUMMARY" > report.md
+          rc=$?
+          echo "regressed=$([ "$rc" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ "$BENCH_RESULT" != "success" ]; then
+            echo "Some benchmark jobs did not finish (bench: ${BENCH_RESULT})." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          exit "$rc"
+      - name: Open or update the performance issue
+        if: failure() && steps.report.outputs.regressed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh label create performance --color D93F0B \
+            --description "Scanner speed or memory regression" 2>/dev/null || true
+          { echo "The daily benchmark found a regression above ${BENCH_THRESHOLD}% on main (${GITHUB_SHA})."; echo; \
+            cat report.md; echo; echo "Run: ${RUN_URL}"; } > body.md
+          title="Daily benchmark: performance regression on main"
+          n="$(gh issue list --label performance --state open --search "\"${title}\" in:title" \
+            --json number --jq '.[0].number // empty')"
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body-file body.md
+          else
+            gh issue create --title "$title" --label performance --body-file body.md
+          fi

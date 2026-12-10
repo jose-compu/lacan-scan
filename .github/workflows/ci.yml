@@ -1,33 +1,117 @@
 name: ci
 
+# Layers:
+#   pull_request, push to main, merge_group: run only what the diff can affect
+#     (docs-only changes skip the build; macOS runs only when build, CI or
+#     platform files change).
+#   ci-daily.yml (03:00 UTC + manual): the full matrix on main, the safety net.
+#   ci-ok: the single gate job to require in branch protection.
+# The full suite takes about 2 minutes, so caching and cancel-in-progress beat
+# per-test selection inside the job.
+
 on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+  workflow_call:
+    inputs:
+      full:
+        description: Run the full matrix regardless of the diff
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      os: ${{ steps.diff.outputs.os }}
+    steps:
+      - name: Classify changed files
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          FULL: ${{ inputs.full && 'true' || 'false' }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          full='["ubuntu-latest","macos-latest"]'
+          out() { { echo "code=$1"; echo "os=$2"; } >> "$GITHUB_OUTPUT"; }
+          : > /tmp/files.txt
+          if [ "$FULL" = "true" ]; then
+            echo "full run requested (${EVENT})"; out true "$full"; exit 0
+          fi
+          case "$EVENT" in
+            pull_request)
+              gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files?per_page=100" \
+                --jq '.[] | .filename, (.previous_filename // empty)' > /tmp/files.txt ;;
+            push)
+              if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+                gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${GITHUB_SHA}" \
+                  --jq '.files[] | .filename, (.previous_filename // empty)' > /tmp/files.txt || : > /tmp/files.txt
+              fi ;;
+            merge_group)
+              gh api "repos/${GITHUB_REPOSITORY}/compare/${MQ_BASE}...${MQ_HEAD}" \
+                --jq '.files[] | .filename, (.previous_filename // empty)' > /tmp/files.txt || : > /tmp/files.txt ;;
+          esac
+          n="$(wc -l < /tmp/files.txt)"
+          echo "changed files: ${n}"
+          cat /tmp/files.txt
+          # Unknown diff, or above the API caps (compare 300, PR files 3000): run everything.
+          if [ "$n" -eq 0 ] || [ "$n" -ge 300 ]; then
+            echo "diff unknown or large: full matrix"; out true "$full"; exit 0
+          fi
+          # Global inputs (CI, lockfiles, toolchain, build scripts, shared
+          # fixtures, Action) force the full matrix.
+          if grep -Eq '^(\.github/|\.cargo/|scripts/|fixtures/|action\.yml$|crisp\.toml$|rust-toolchain\.toml$|(.*/)?Cargo\.(toml|lock)$)' /tmp/files.txt; then
+            echo "global input changed: full matrix"; out true "$full"
+          elif grep -Evq '^(assets/.*|LICENSE|[^/]*\.md|docs/.*)$' /tmp/files.txt; then
+            echo "source changed: Linux job"; out true '["ubuntu-latest"]'
+          else
+            # Matrix must stay non-empty even though the job is skipped.
+            echo "docs only: skip build and tests"; out false '["ubuntu-latest"]'
+          fi
+
   crisp:
     name: crisp (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       # Crisp 1.11 needs rustc >= 1.88. tree-sitter-language 0.1.9 needs >= 1.90.
-      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: dtolnay/rust-toolchain@532739a547c01aa70c7d8df1c06fd72b37f86102 # 1.90.0
 
-      - name: Cache Cargo
-        uses: actions/cache@v4
+      # Restore on every run; save only from main so PRs do not upload caches.
+      - name: Restore Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/bin/
@@ -35,9 +119,10 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-cargo-crisp-1.11.1-${{ hashFiles('**/Cargo.toml', 'crisp.toml', 'rust-toolchain.toml') }}
+            crates/lacan_shim/target/
+          key: ${{ runner.os }}-cargo-v2-crisp-1.11.1-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-crisp-1.11.1-
+            ${{ runner.os }}-cargo-v2-crisp-1.11.1-rust-1.90.0-
 
       - name: Install Crisp 1.11.1
         run: |
@@ -84,7 +169,7 @@ jobs:
           echo "rustc warning lines: ${warn_count}"
           test "$warn_count" -eq 0
           test -x target/rust/target/debug/lacan
-          ./target/rust/target/debug/lacan --version | grep -F 'lacan 9.1.0'
+          ./target/rust/target/debug/lacan --version | grep -F 'lacan 9.1.1'
           grep -F 'name = "lacan-scan"' target/rust/Cargo.toml
           grep -A1 '\[\[bin\]\]' target/rust/Cargo.toml | grep -F 'name = "lacan"'
 
@@ -105,3 +190,32 @@ jobs:
           /tmp/sarif-venv/bin/python scripts/validate_sarif.py /tmp/fixtures.sarif /tmp/sarif-schema-2.1.0.json
           ./target/rust/target/debug/lacan scan . --fail-on HIGH --output sarif --soft-fail --sarif-file /tmp/self.sarif
           /tmp/sarif-venv/bin/python scripts/validate_sarif.py /tmp/self.sarif /tmp/sarif-schema-2.1.0.json
+
+      - name: Save Cargo cache
+        if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+            crates/lacan_shim/target/
+          key: ${{ runner.os }}-cargo-v2-crisp-1.11.1-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
+
+  # The only check to require in branch protection. Skipped jobs count as a pass.
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [changes, crisp]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All required jobs passed or were skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: ${RESULTS}"
+          case " ${RESULTS} " in
+            *" failure "*|*" cancelled "*) exit 1 ;;
+          esac

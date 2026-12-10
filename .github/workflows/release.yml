@@ -26,9 +26,9 @@ jobs:
           # It is built once a day by .github/workflows/intel-darwin.yml
           # and uploaded onto the latest release.
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # Crisp 1.11 needs rustc >= 1.88. tree-sitter-language 0.1.9 needs >= 1.90.
-      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: dtolnay/rust-toolchain@532739a547c01aa70c7d8df1c06fd72b37f86102 # 1.90.0
         with:
           targets: ${{ matrix.target }}
       - name: Install Crisp
@@ -83,7 +83,7 @@ jobs:
           fi
           echo "=== ${archive} ==="
           cat "$archive.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.target }}
           path: |
@@ -96,14 +96,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           merge-multiple: true
           path: dist
       - name: Show release assets
         run: ls -la dist && cat dist/*.sha256
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           name: Lacan Scan ${{ github.ref_name }}
           files: dist/*
@@ -111,17 +111,19 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 9.1.0
+            ## 9.1.1
 
-            New experimental rule. Same `@v9` line. Nothing new fails the job.
+            No scanner changes: same rules, findings, exit codes, and output as v9.1.0. Faster and safer CI for contributors.
 
-            Coding agents keep a list of shell commands they may run without asking. One broad entry there turns any later prompt injection into code execution on the developer's machine or CI runner.
+            - Pull requests, pushes to `main`, and the merge queue run only the jobs their diff can affect. Docs-only changes skip the build; macOS runs only when CI, build, lockfile, toolchain, Action, or fixture files change.
+            - New `ci-daily` workflow (03:00 UTC, or by hand): full test matrix plus a scanner benchmark of `main` against the latest release on pinned lacan-scan, langchain, and llama_index (5 alternating runs, median wall time and peak RSS). Above 10% regression it fails and opens or updates a `performance` issue. Skipped when `main` is unchanged.
+            - One `ci-ok` gate job; skipped jobs count as passed.
+            - Pull requests restore but no longer upload the Cargo cache; the `lacan_shim` test build is cached; newer pushes cancel older runs.
+            - The in-repo Lacan scan runs once per pull request push instead of twice.
+            - Every third-party Action pinned to a full commit SHA; per-job permissions.
+            - Fixed the daily Intel macOS build gate (it failed with 404 every day).
 
-            AIS007 (HIGH, experimental): a committed agent settings file (`.claude/settings.json`, `.claude/settings.local.json`, `.cursor/cli.json`, `.vscode/settings.json`) whose allow-list grants code execution: `Bash(*)` or a bare shell entry, an interpreter or package runner with any argument (`python:*`, `node *`, `npx:*`, `bash -c:*`), or a wildcard on commands that run other programs through options (`find`, `xargs`, `env`, `man`, `awk`, `git ls-remote`). In VS Code: `chat.tools.autoApprove: true`, or a terminal auto-approve entry for every command or for an interpreter. Files are parsed as JSON, with comments and trailing commas accepted.
-
-            Exact and narrow entries (`Bash(git status)`, `Bash(npm run lint:*)`), every `deny` and `ask` list, and the same text in other files stay clean. The finding names the allow entry. Closes #137.
-
-            No outside pull requests landed since v9.0.0. Thanks to @Aadithya-kl and everyone who reports false positives; those reports keep the experimental rules honest.
+            No outside pull requests landed since v9.1.0. Thanks to @Aadithya-kl and everyone who reports false positives and CI issues.
 
             ## GitHub Action
             ```yaml
@@ -136,7 +138,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v9` tracks this release line (`v1`–`v8` remain for earlier rule sets). Pin `version: "9.1.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v9` tracks this release line (`v1`–`v8` remain for earlier rule sets). Pin `version: "9.1.1"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:
@@ -162,8 +164,8 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@532739a547c01aa70c7d8df1c06fd72b37f86102 # 1.90.0
       - name: Install Crisp
         env:
           RUSTUP_TOOLCHAIN: 1.90.0
@@ -171,7 +173,7 @@ jobs:
           set -euo pipefail
           rustc --version
           cargo install crisp-lang --locked --version 1.11.1
-      - uses: rust-lang/crates-io-auth-action@v1
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates_io_auth
       - name: Publish lacan-scan to crates.io
         env:

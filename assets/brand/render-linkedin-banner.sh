@@ -2,7 +2,7 @@
 # Render a filled LinkedIn release banner PNG from linkedin-banner.template.svg.
 # Usage (from repo root):
 #   VERSION=v7.2.2 HEADLINE='...' BENEFIT_1='...' BENEFIT_2='...' BENEFIT_3='...' \
-#     ACTION_REF='jose-compu/lacan-scan@v9' VERSION_PIN='9.1.0' \
+#     ACTION_REF='jose-compu/lacan-scan@v9' VERSION_PIN='9.1.1' \
 #     ./assets/brand/render-linkedin-banner.sh
 #
 # Writes assets/brand/linkedin-banners/v${VERSION}.svg and .png (gitignored).
