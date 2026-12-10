@@ -12,7 +12,7 @@
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-crisp%20%2B%20e2e-2E4A3F?logo=githubactions&logoColor=F6EAD7" alt="Tests: Crisp + e2e" /></a>
   <a href="https://crisp-lang.org/"><img src="https://img.shields.io/badge/Crisp-1.11.1-C9A96A?labelColor=2E4A3F" alt="Crisp 1.11.1" /></a>
-  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-9.1.0-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 9.1.0" /></a>
+  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-9.1.1-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 9.1.1" /></a>
   <a href="https://crates.io/crates/lacan-scan"><img src="https://img.shields.io/crates/v/lacan-scan?label=crates.io&color=2E4A3F" alt="crates.io lacan-scan" /></a>
   <a href="https://github.com/marketplace/actions/lacan-scan"><img src="https://img.shields.io/badge/Marketplace-lacan--scan-2E4A3F?labelColor=C9A96A" alt="GitHub Marketplace" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/blob/main/action.yml"><img src="https://img.shields.io/badge/Action-lacan--scan%40v9-2088FF?logo=githubactions&logoColor=white" alt="GitHub Action @v9" /></a>
@@ -69,7 +69,7 @@ jobs:
           category: lacan
 ```
 
-The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v9` (tracks `v9.*`; earlier majors `@v1`–`@v8` remain). Pin binary `version: "9.1.0"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`).
+The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v9` (tracks `v9.*`; earlier majors `@v1`–`@v8` remain). Pin binary `version: "9.1.1"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`).
 
 **Marketplace listing:** [lacan-scan](https://github.com/marketplace/actions/lacan-scan) (README images use tagged assets for reliable rendering).
 
@@ -234,6 +234,20 @@ CLI `--skip-rules` is **merged with** config `skip-rules` (both apply). Inline c
 ## Detectors
 
 All v1 and v2 rules remain enabled by default. See prior release notes for rule tables (AIS001–AIS504).
+
+### v9.1.1
+
+No scanner changes. Same rules, findings, exit codes, and output as v9.1.0. This patch makes the project's own CI faster and safer.
+
+- Pull requests, pushes to `main`, and the merge queue run only the jobs their diff can affect. Documentation-only changes (`*.md` at the root, `docs/`, `assets/`, `LICENSE`) skip the build. macOS runs only when CI, build scripts, lockfiles, the toolchain, `crisp.toml`, `action.yml`, or `fixtures/` change; any other source change runs the Linux job.
+- New `ci-daily` workflow (03:00 UTC, or by hand): the full test matrix on Linux and macOS, plus a scanner benchmark of `main` against the latest release on pinned copies of lacan-scan, langchain, and llama_index (5 alternating runs, median wall time and peak RSS). A regression above 10% fails the run and opens or updates an issue labeled `performance`. Both are skipped when `main` has not changed since the last successful daily run.
+- A single `ci-ok` job reports the result of every CI job. Skipped jobs count as passed, so it is the one check to require.
+- Pull requests restore the Cargo cache but no longer upload one; `main` saves it. The `lacan_shim` test build is now cached. A newer push cancels the older run of the same pull request.
+- The in-repo Lacan scan runs once per pull request push instead of twice (`push` now only on `main`).
+- Every third-party Action is pinned to a full commit SHA. Workflow permissions are per job.
+- The daily Intel macOS build works again: its "skip when main is unchanged" check sent a POST to the commits API and failed with 404 every day.
+
+No outside pull requests landed since v9.1.0. Thanks to @Aadithya-kl and everyone who reports false positives and CI issues.
 
 ### v9.1.0
 
@@ -614,7 +628,7 @@ Release process for maintainers: see `~/AGENTS.md` (*Lacan Scan release playbook
 | **v9** | AIS801 and AIS802 poisoned tool-definition checks (HIGH, blocking); experimental AIS803 tool shadowing; 9.1.0 experimental AIS007 agent permission wildcards. Action `@v9` |
 | **v7** | AIS301 flow; 7.1.0 AIS002 experimental; 7.2.0 AIS104 experimental; 7.2.1 fixture patch; 7.2.2 precision baseline; 7.2.3 AIS102 patch; 7.3.0 experimental AIS003; 7.4.0 experimental AIS004; 7.5.0 experimental AIS009; 7.6.0 experimental AIS006; 7.6.1 AIS008 and AIS101 precision; 7.6.2 AIS101 UTF-8 BOM; 7.6.3 AIS008 doc installers; 7.6.4 AIS008 loopback probe; 7.6.5 AIS101 Jupyter widget placeholder; 7.6.6 AIS008 escaped regex pipe; 7.6.7 AIS008 loopback exec probe. Action `@v7` |
 
-Tag `v9.1.0` (semver) or any `v9.*.*` tag triggers `.github/workflows/release.yml`, uploads platform tarballs, publishes the GitHub Release, and moves floating tag `v9` → that commit.
+Tag `v9.1.1` (semver) or any `v9.*.*` tag triggers `.github/workflows/release.yml`, uploads platform tarballs, publishes the GitHub Release, and moves floating tag `v9` → that commit.
 
 See [Milestones](https://github.com/jose-compu/lacan-scan/milestones). Planned work is in [ROADMAP.md](ROADMAP.md).
 
