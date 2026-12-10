@@ -1,0 +1,18 @@
+# Full test suite on main once a day (and on demand). PRs, pushes and
+# releases run only the jobs their diff can affect; this run is the safety net.
+name: ci-daily
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  full:
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true

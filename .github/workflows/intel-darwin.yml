@@ -31,7 +31,7 @@ jobs:
             exit 0
           fi
           since="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
-          n="$(gh api "repos/${GITHUB_REPOSITORY}/commits" -f sha=main -f since="$since" --jq 'length')"
+          n="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/commits" -f sha=main -f since="$since" --jq 'length')"
           echo "commits on main since ${since}: ${n}"
           if [ "$n" -gt 0 ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
@@ -54,11 +54,11 @@ jobs:
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "latest release: ${tag}"
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ steps.rel.outputs.tag }}
 
-      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: dtolnay/rust-toolchain@532739a547c01aa70c7d8df1c06fd72b37f86102 # 1.90.0
         with:
           targets: x86_64-apple-darwin
 

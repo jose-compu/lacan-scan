@@ -1,9 +1,11 @@
-# Run the composite Action on this repository, on every change and after releases.
+# Run the composite Action on this repository: PRs, main, and after releases.
 name: lacan
 
 on:
   workflow_dispatch:
+  # Push only on main: PR branches are scanned by pull_request, tags by workflow_run.
   push:
+    branches: [main]
   pull_request:
   workflow_run:
     workflows: [release]
@@ -11,14 +13,20 @@ on:
 
 permissions:
   contents: read
-  security-events: write
+
+concurrency:
+  group: lacan-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scan:
+    permissions:
+      contents: read
+      security-events: write
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./
         with:
           path: .
@@ -26,7 +34,7 @@ jobs:
           output: sarif,cli
           sarif-file: lacan.sarif
           version: "9"
-      - uses: github/codeql-action/upload-sarif@v4
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always() && hashFiles('lacan.sarif') != ''
         with:
           sarif_file: lacan.sarif
