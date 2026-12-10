@@ -1,0 +1,6 @@
+{
+  "permissions": {
+    "allow": ["Shell(ls)", "Shell(python3)"],
+    "deny": []
+  }
+}

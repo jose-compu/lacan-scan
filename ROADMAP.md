@@ -1,24 +1,24 @@
 # Lacan Scan roadmap
 
-Last updated 8 December 2026, after v9.0.0. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
+Last updated 10 December 2026, after v9.1.0. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
 
 ## Versioning rule
 
 | Bump | Meaning | Example |
 | --- | --- | --- |
 | **MAJOR** | A new attack type or category | v9.0.0 added poisoned tool-definition checks (`AIS801`, `AIS802`, experimental `AIS803`); v8.0.0 added instruction-file backdoor checks (`AIS701`, `AIS702`) |
-| **MINOR** | New cases for an existing attack type, or new output and Action features | v7.6.0 added experimental `AIS006`; v8.1.0 added SARIF fingerprints and `security-severity` |
+| **MINOR** | New cases for an existing attack type, or new output and Action features | v9.1.0 added experimental `AIS007`; v8.1.0 added SARIF fingerprints and `security-severity` |
 | **PATCH** | A false-positive or bug fix. False-positive fixes are bundled into one patch | v8.0.3 closed 15 false-positive reports; v8.0.4 made `AIS203` judge each model load on its own |
 
 New blocking rules arrive only in a major version, so `@v9` never starts failing a mainline after a minor or patch update. Experimental rules report findings but never fail the job. Each issue below names its expected bump.
 
-## Where we are: v9.0.0
+## Where we are: v9.1.0
 
-40 rule ids ship. 25 are blocking at `--fail-on HIGH` or lower; 15 are experimental. Implementation is Crisp plus a Rust shim (regex, tree-sitter for Python and TypeScript, a sandboxed template renderer, binary readers for model files).
+41 rule ids ship. 25 are blocking at `--fail-on HIGH` or lower; 16 are experimental. Implementation is Crisp plus a Rust shim (regex, tree-sitter for Python and TypeScript, a sandboxed template renderer, binary readers for model files).
 
 | Area | Rules | Notes |
 | --- | --- | --- |
-| Agent and repository execution | `AIS001` git hooks and `core.hooksPath`; `AIS008` reverse-shell and pipe-to-shell primitives; experimental `AIS002` untrusted CI input into an AI step with secrets or write access, `AIS003` VS Code tasks that run on folder open, `AIS004` install-time scripts, `AIS006` unpinned or remote MCP servers, `AIS009` committed `authorized_keys`, shell startup files, crontabs | `AIS002` and `AIS006` are shipped in a narrow form; the wider cases are in [#6](https://github.com/jose-compu/lacan-scan/issues/6) and [#140](https://github.com/jose-compu/lacan-scan/issues/140) |
+| Agent and repository execution | `AIS001` git hooks and `core.hooksPath`; `AIS008` reverse-shell and pipe-to-shell primitives; experimental `AIS002` untrusted CI input into an AI step with secrets or write access, `AIS003` VS Code tasks that run on folder open, `AIS004` install-time scripts, `AIS006` unpinned or remote MCP servers, `AIS007` agent permission allow-lists that grant code execution, `AIS009` committed `authorized_keys`, shell startup files, crontabs | `AIS002` and `AIS006` are shipped in a narrow form; the wider cases are in [#6](https://github.com/jose-compu/lacan-scan/issues/6) and [#140](https://github.com/jose-compu/lacan-scan/issues/140) |
 | Prompt and instruction injection | `AIS101` invisible and bidirectional Unicode; `AIS102` override phrases; `AIS103` chat control tokens; `AIS105` text aimed at safety reviewers; `AIS106` chat-template injection primitives; `AIS108` special-token tokenization; `AIS109` payloads hidden in encodings; experimental `AIS104` data reaching a system prompt, `AIS107` content-dependent chat templates, `AIS110` RAG text addressed to the model | `AIS104` is same-function only |
 | Instruction-file backdoors (v8) | `AIS701` concealed comment in an agent rules file; `AIS702` instruction to add a network call | Blocking; only on agent instruction files |
 | Poisoned tool definitions (v9) | `AIS801` tool description hides an action from the user; `AIS802` tool description makes the model read a secret file or the environment; experimental `AIS803` tool description changes how another tool sends data | Only on tool definitions in Python, JavaScript, TypeScript and JSON; test files are out of scope |
@@ -63,7 +63,6 @@ Each rule ships experimental first, with pass and fail fixtures and a precision 
 
 | Item | Issue | Bump |
 | --- | --- | --- |
-| `AIS007` agent permission wildcards that allow code execution (replaces #11, closed before a rule shipped) | [#137](https://github.com/jose-compu/lacan-scan/issues/137) | MINOR |
 | `AIS503` inference server exposed without an API key (replaces #15, closed before a rule shipped) | [#138](https://github.com/jose-compu/lacan-scan/issues/138) | MINOR |
 | Unsafe deserialization calls in source code (replaces #116, closed before a rule shipped) | [#139](https://github.com/jose-compu/lacan-scan/issues/139) | MINOR |
 | `AIS006`: MCP auto-approved tools and inline secrets | [#140](https://github.com/jose-compu/lacan-scan/issues/140) | MINOR |
