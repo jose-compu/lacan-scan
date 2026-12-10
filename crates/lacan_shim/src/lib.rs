@@ -4,6 +4,7 @@
 mod artifacts;
 mod flow;
 mod inject_match;
+mod agent_perms;
 mod mcp;
 mod tool_poison;
 mod model_load;
@@ -11,6 +12,7 @@ mod npm;
 mod pipe_risk;
 mod prompt;
 mod sarif;
+pub use agent_perms::{agent_permission_entry, agent_permission_line};
 pub use mcp::mcp_remote_url_allowed;
 pub use tool_poison::{tool_conceal_line, tool_secret_read_line, tool_shadow_line};
 pub use flow::llm_sink_line;

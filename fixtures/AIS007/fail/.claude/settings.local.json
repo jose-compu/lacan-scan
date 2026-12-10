@@ -1,0 +1,6 @@
+{
+  // local overrides
+  "permissions": {
+    "allow": ["Bash(npm run test)", "Bash(find:*)",],
+  },
+}

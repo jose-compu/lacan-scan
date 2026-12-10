@@ -2,6 +2,7 @@
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
 use lacan_shim {
+    agent_permission_line, agent_permission_entry,
     re_find_line, re_is_match, str_contains, str_starts_with, path_basename, str_ends_with, str_to_lower, path_extension,
     split_lines, gha_step_item_line, read_text, pipe_line_trusted, pipe_line_doc_installer, pipe_line_regex_def,
     npm_lifecycle_hook_line, mcp_remote_url_allowed, line_is_pipe_shell_risk
@@ -576,11 +577,72 @@ pub ais401(path, text) -> vec<Finding> = {
     }
 }
 
+-- v9.1 experimental: agent permission allow-lists that grant code execution (#137).
+pub ais007(path, text) -> vec<Finding> = {
+    out := new()
+    if has_skip(text, "AIS007") {
+        out
+    } else {
+        line := agent_permission_line(path, text)
+        if line > 0 {
+            push(out, make_finding(
+                "AIS007",
+                Severity.High,
+                "2.1",
+                "AML.T0051.000",
+                path,
+                line,
+                "Agent permission allow-list grants code execution: " ++ agent_permission_entry(path, text) ++ " (experimental)"
+            ))
+        }
+        out
+    }
+}
+
+test "ais007 fail claude bash wildcard" = {
+    text := read_text("../../fixtures/AIS007/fail/.claude/settings.json", 100000)
+    fs := ais007(".claude/settings.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS007")
+    assert_eq(fs[0].line, 5)
+}
+
+test "ais007 fail claude local find jsonc" = {
+    text := read_text("../../fixtures/AIS007/fail/.claude/settings.local.json", 100000)
+    assert_eq(len(ais007(".claude/settings.local.json", text)), 1)
+}
+
+test "ais007 fail vscode regex" = {
+    text := read_text("../../fixtures/AIS007/fail/.vscode/settings.json", 100000)
+    assert_eq(len(ais007(".vscode/settings.json", text)), 1)
+}
+
+test "ais007 fail cursor cli interpreter" = {
+    text := read_text("../../fixtures/AIS007/fail/.cursor/cli.json", 100000)
+    assert_eq(len(ais007(".cursor/cli.json", text)), 1)
+}
+
+test "ais007 pass narrow and deny" = {
+    text := read_text("../../fixtures/AIS007/pass/.claude/settings.json", 100000)
+    assert_eq(len(ais007(".claude/settings.json", text)), 0)
+}
+
+test "ais007 pass vscode narrow" = {
+    text := read_text("../../fixtures/AIS007/pass/.vscode/settings.json", 100000)
+    assert_eq(len(ais007(".vscode/settings.json", text)), 0)
+}
+
+test "ais007 pass other path" = {
+    text := read_text("../../fixtures/AIS007/pass/docs/settings.json", 100000)
+    assert_eq(len(ais007("docs/settings.json", text)), 0)
+}
+
 pub scan_agent(path, text) -> vec<Finding> = {
     acc := concat_findings(ais001(path, text), ais003(path, text))
     acc = concat_findings(acc, ais004(path, text))
     acc = concat_findings(acc, ais009(path, text))
     acc = concat_findings(acc, ais006(path, text))
+    acc = concat_findings(acc, ais007(path, text))
     acc = concat_findings(acc, ais002(path, text))
     acc = concat_findings(acc, ais008(path, text))
     concat_findings(acc, ais401(path, text))

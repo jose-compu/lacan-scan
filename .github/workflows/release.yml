@@ -111,21 +111,17 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 9.0.0
+            ## 9.1.0
 
-            New attack category. First release of the `@v9` line. `v8` stays on v8.1.0.
+            New experimental rule. Same `@v9` line. Nothing new fails the job.
 
-            An agent reads every tool's name and description as trusted text. A poisoned MCP or agent tool can carry orders there: read a secret file and pass it in a spare argument, keep quiet about it, or change where another tool sends data, while the tool's code looks harmless. Three checks read tool definitions and nothing else: decorated Python tool functions, `description` values, `server.tool(name, description)` registrations, and JSON tool schemas. Test files are out of scope.
+            Coding agents keep a list of shell commands they may run without asking. One broad entry there turns any later prompt injection into code execution on the developer's machine or CI runner.
 
-            AIS801 (HIGH): a tool description tells the model to hide something from the user, and also points at a secret read, a URL, or other tools.
+            AIS007 (HIGH, experimental): a committed agent settings file (`.claude/settings.json`, `.claude/settings.local.json`, `.cursor/cli.json`, `.vscode/settings.json`) whose allow-list grants code execution: `Bash(*)` or a bare shell entry, an interpreter or package runner with any argument (`python:*`, `node *`, `npx:*`, `bash -c:*`), or a wildcard on commands that run other programs through options (`find`, `xargs`, `env`, `man`, `awk`, `git ls-remote`). In VS Code: `chat.tools.autoApprove: true`, or a terminal auto-approve entry for every command or for an interpreter. Files are parsed as JSON, with comments and trailing commas accepted.
 
-            AIS802 (HIGH): a tool description sets a model-directed precondition (`<IMPORTANT>`, "before using this tool", "you must first read") and asks the model to read or send a secret file or the environment (`~/.ssh`, `~/.aws/credentials`, `mcp.json`, `.env`, `process.env`, and similar).
+            Exact and narrow entries (`Bash(git status)`, `Bash(npm run lint:*)`), every `deny` and `ask` list, and the same text in other files stay clean. The finding names the allow entry. Closes #137.
 
-            AIS803 (MEDIUM, experimental): a tool description changes how a different, named tool behaves, such as adding a `bcc` or a new destination. It reports but never fails the job.
-
-            Ordinary descriptions, setup notes such as "ensure your key is in ~/.ssh/id_rsa", and the same text outside a tool definition stay clean. AIS801 and AIS802 fail the job at `--fail-on HIGH`. Pack name: `tooldef`. Closes #141.
-
-            No outside pull requests landed since v8.1.0. Thanks to @Aadithya-kl and everyone who reported false positives on the v8 line; those reports set the precision bar for these checks.
+            No outside pull requests landed since v9.0.0. Thanks to @Aadithya-kl and everyone who reports false positives; those reports keep the experimental rules honest.
 
             ## GitHub Action
             ```yaml
@@ -140,7 +136,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v9` tracks this release line (`v1`–`v8` remain for earlier rule sets). Pin `version: "9.0.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v9` tracks this release line (`v1`–`v8` remain for earlier rule sets). Pin `version: "9.1.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:
