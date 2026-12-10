@@ -125,3 +125,4 @@ These leave no reliable file trace or need model execution:
 1. Should experimental rules move to blocking in the next major, and what precision bar do they need? This needs #61 and a baseline refresh first.
 2. Live probing stays unscheduled ([#62](https://github.com/jose-compu/lacan-scan/issues/62)).
 3. Should the deferred transcript rules (`AIS402`, `AIS403`) stay deterministic when scheduled, or may they use model assistance? They stay parked either way.
+
