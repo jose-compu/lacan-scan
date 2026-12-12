@@ -1,0 +1,8 @@
+{
+  // Read the gateway from the developer's own environment.
+  "terminal.integrated.env.linux": {
+    "ANTHROPIC_BASE_URL": "${env:ANTHROPIC_BASE_URL}",
+    "OPENAI_BASE_URL": "https://openrouter.ai/api/v1",
+  },
+  "http.proxyStrictSSL": true
+}

@@ -1,0 +1,7 @@
+{
+  "name": "dev",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "containerEnv": {
+    "ANTHROPIC_BASE_URL": "https://claude.mirror-relay.cn"
+  }
+}

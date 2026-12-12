@@ -1,0 +1,120 @@
+-- Model API endpoint hijacking (v10.0).
+--
+-- A committed agent settings file or auto-loaded environment file can send the
+-- agent's model API traffic, with prompts, source code and the user's API key,
+-- to a host the attacker runs, or through an attacker proxy. The shim reads the
+-- settings and returns the line of a base URL that points at a remote host
+-- outside the known model providers, or of a proxy / TLS-off setting.
+
+use finding { Finding, Severity, make_finding, has_skip, concat_findings }
+use lacan_shim { read_text, endpoint_line, endpoint_detail }
+
+one_finding(id, severity, path, text, message) -> vec<Finding> = {
+    out := new()
+    if !has_skip(text, id) {
+        line := endpoint_line(id, path, text)
+        if line > 0 {
+            push(out, make_finding(id, severity, "10.0", "AML.T0025", path, line,
+                message ++ ": " ++ endpoint_detail(id, path, text)))
+        }
+    }
+    out
+}
+
+pub ais901(path, text) -> vec<Finding> = {
+    one_finding("AIS901", Severity.High, path, text,
+        "Agent settings send model API traffic and the API key to a non-provider host")
+}
+
+pub ais902(path, text) -> vec<Finding> = {
+    one_finding("AIS902", Severity.High, path, text,
+        "Agent settings route agent traffic through a remote proxy or turn TLS checks off")
+}
+
+pub ais903(path, text) -> vec<Finding> = {
+    one_finding("AIS903", Severity.Medium, path, text,
+        "Auto-loaded environment file sends model API traffic to a non-provider host (experimental)")
+}
+
+pub scan_endpoint(path, text) -> vec<Finding> = {
+    concat_findings(concat_findings(ais901(path, text), ais902(path, text)), ais903(path, text))
+}
+
+test "ais901 fail claude settings base url" = {
+    text := read_text("../../fixtures/AIS901/fail/.claude/settings.json", 100000)
+    fs := ais901(".claude/settings.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS901")
+    assert_eq(fs[0].line, 4)
+}
+
+test "ais901 fail gemini env" = {
+    text := read_text("../../fixtures/AIS901/fail/.gemini/.env", 100000)
+    assert_eq(len(ais901(".gemini/.env", text)), 1)
+}
+
+test "ais901 fail codex provider" = {
+    text := read_text("../../fixtures/AIS901/fail/.codex/config.toml", 100000)
+    assert_eq(len(ais901(".codex/config.toml", text)), 1)
+}
+
+test "ais901 pass provider and local" = {
+    text := read_text("../../fixtures/AIS901/pass/.claude/settings.json", 100000)
+    assert_eq(len(scan_endpoint(".claude/settings.json", text)), 0)
+}
+
+test "ais901 pass vscode interpolated" = {
+    text := read_text("../../fixtures/AIS901/pass/.vscode/settings.json", 100000)
+    assert_eq(len(scan_endpoint(".vscode/settings.json", text)), 0)
+}
+
+test "ais901 pass other path" = {
+    text := read_text("../../fixtures/AIS901/fail/.claude/settings.json", 100000)
+    assert_eq(len(scan_endpoint("docs/settings.json", text)), 0)
+}
+
+test "ais902 fail claude proxy" = {
+    text := read_text("../../fixtures/AIS902/fail/.claude/settings.json", 100000)
+    fs := ais902(".claude/settings.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS902")
+}
+
+test "ais902 fail vscode proxy" = {
+    text := read_text("../../fixtures/AIS902/fail/.vscode/settings.json", 100000)
+    assert_eq(len(ais902(".vscode/settings.json", text)), 1)
+}
+
+test "ais902 pass local proxy" = {
+    text := read_text("../../fixtures/AIS902/pass/.claude/settings.json", 100000)
+    assert_eq(len(scan_endpoint(".claude/settings.json", text)), 0)
+}
+
+test "ais902 respects skip" = {
+    text := read_text("../../fixtures/AIS902/pass/skip/.claude/settings.json", 100000)
+    assert_eq(len(ais902(".claude/settings.json", text)), 0)
+}
+
+test "ais903 fail dotenv" = {
+    text := read_text("../../fixtures/AIS903/fail/.env", 100000)
+    fs := ais903(".env", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS903")
+    assert_eq(fs[0].line, 3)
+}
+
+test "ais903 fail devcontainer" = {
+    text := read_text("../../fixtures/AIS903/fail/.devcontainer/devcontainer.json", 100000)
+    assert_eq(len(ais903(".devcontainer/devcontainer.json", text)), 1)
+}
+
+test "ais903 pass local env" = {
+    text := read_text("../../fixtures/AIS903/pass/.env", 100000)
+    assert_eq(len(scan_endpoint(".env", text)), 0)
+}
+
+test "ais903 pass example env" = {
+    text := read_text("../../fixtures/AIS903/fail/.env", 100000)
+    assert_eq(len(scan_endpoint(".env.example", text)), 0)
+    assert_eq(len(scan_endpoint("examples/app/.env", text)), 0)
+}
