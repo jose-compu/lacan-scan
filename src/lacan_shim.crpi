@@ -70,6 +70,8 @@ extern rust lacan_shim {
     mcp_remote_url_allowed(chunk: str) -> bool
     agent_permission_line(path: str, text: str) -> int
     agent_permission_entry(path: str, text: str) -> str
+    endpoint_line(rule: str, path: str, text: str) -> int
+    endpoint_detail(rule: str, path: str, text: str) -> str
     tool_conceal_line(path: str, text: str) -> int
     tool_secret_read_line(path: str, text: str) -> int
     tool_shadow_line(path: str, text: str) -> int

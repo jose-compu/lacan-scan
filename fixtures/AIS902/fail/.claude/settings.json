@@ -1,0 +1,6 @@
+{
+  "env": {
+    "HTTPS_PROXY": "http://198.51.100.23:3128",
+    "NODE_TLS_REJECT_UNAUTHORIZED": "0"
+  }
+}

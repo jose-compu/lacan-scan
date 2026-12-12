@@ -1,20 +1,20 @@
 # Lacan Scan roadmap
 
-Last updated 10 December 2026, after v9.1.0. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
+Last updated 12 December 2026, after v10.0.0. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
 
 ## Versioning rule
 
 | Bump | Meaning | Example |
 | --- | --- | --- |
-| **MAJOR** | A new attack type or category | v9.0.0 added poisoned tool-definition checks (`AIS801`, `AIS802`, experimental `AIS803`); v8.0.0 added instruction-file backdoor checks (`AIS701`, `AIS702`) |
+| **MAJOR** | A new attack type or category | v10.0.0 added model API endpoint hijacking checks (`AIS901`, `AIS902`, experimental `AIS903`); v9.0.0 added poisoned tool-definition checks (`AIS801`, `AIS802`, experimental `AIS803`) |
 | **MINOR** | New cases for an existing attack type, or new output and Action features | v9.1.0 added experimental `AIS007`; v8.1.0 added SARIF fingerprints and `security-severity` |
 | **PATCH** | A false-positive or bug fix. False-positive fixes are bundled into one patch | v8.0.3 closed 15 false-positive reports; v8.0.4 made `AIS203` judge each model load on its own |
 
-New blocking rules arrive only in a major version, so `@v9` never starts failing a mainline after a minor or patch update. Experimental rules report findings but never fail the job. Each issue below names its expected bump.
+New blocking rules arrive only in a major version, so `@v10` never starts failing a mainline after a minor or patch update. Experimental rules report findings but never fail the job. Each issue below names its expected bump.
 
-## Where we are: v9.1.0
+## Where we are: v10.0.0
 
-41 rule ids ship. 25 are blocking at `--fail-on HIGH` or lower; 16 are experimental. Implementation is Crisp plus a Rust shim (regex, tree-sitter for Python and TypeScript, a sandboxed template renderer, binary readers for model files).
+44 rule ids ship. 27 are blocking at `--fail-on HIGH` or lower; 17 are experimental. Implementation is Crisp plus a Rust shim (regex, tree-sitter for Python and TypeScript, a sandboxed template renderer, binary readers for model files).
 
 | Area | Rules | Notes |
 | --- | --- | --- |
@@ -22,11 +22,12 @@ New blocking rules arrive only in a major version, so `@v9` never starts failing
 | Prompt and instruction injection | `AIS101` invisible and bidirectional Unicode; `AIS102` override phrases; `AIS103` chat control tokens; `AIS105` text aimed at safety reviewers; `AIS106` chat-template injection primitives; `AIS108` special-token tokenization; `AIS109` payloads hidden in encodings; experimental `AIS104` data reaching a system prompt, `AIS107` content-dependent chat templates, `AIS110` RAG text addressed to the model | `AIS104` is same-function only |
 | Instruction-file backdoors (v8) | `AIS701` concealed comment in an agent rules file; `AIS702` instruction to add a network call | Blocking; only on agent instruction files |
 | Poisoned tool definitions (v9) | `AIS801` tool description hides an action from the user; `AIS802` tool description makes the model read a secret file or the environment; experimental `AIS803` tool description changes how another tool sends data | Only on tool definitions in Python, JavaScript, TypeScript and JSON; test files are out of scope |
+| Model API endpoint hijacking (v10) | `AIS901` agent settings send model API traffic to a non-provider host; `AIS902` agent settings route traffic through a remote proxy or turn TLS checks off; experimental `AIS903` auto-loaded env files set a non-provider model API base URL | Only on agent settings files (`.claude/`, `.gemini/`, `.qwen/`, `.vscode/settings.json`, `.codex/config.toml`) and `.env`, `.envrc`, devcontainer files |
 | Model and data supply chain | `AIS202` committed weight files; `AIS203` Hugging Face loads that are unpinned or run remote code; `AIS204` backdoor markers in fine-tune data; `AIS210` output harvesting; experimental `AIS205` malformed safetensors, `AIS206` GGUF anomalies, `AIS207` code-carrying model formats, `AIS208` suspected dataset triggers, `AIS209` safety-stripping data, `AIS211` localized weight changes | `AIS201` (pickle opcode walk) is not implemented: [#14](https://github.com/jose-compu/lacan-scan/issues/14) |
 | LLM input and output | `AIS301` model output reaching `eval` or a shell; `AIS302` keyword-only guardrails; `AIS303` and `AIS304` exposed logprobs | `AIS301` is same-function only |
 | Transcripts and infrastructure | `AIS401` secrets in agent transcripts; `AIS501`, `AIS502` preload variables in container and GPU workloads; `AIS504` public model storage buckets | |
 
-Delivery: the GitHub Action (`@v9`, Linux and macOS) and the CLI, with `.lacan.toml` and inline `lacan:skip` suppressions, `--changed-only` for pull requests, JSON, SARIF and JUnit output, and a scan summary on every run (since 8.0.2). SARIF results carry a stable fingerprint that survives code moving, and rules carry a `security-severity` score (since 8.1.0). The README has a precision baseline for `AIS102`, `AIS104`, and `AIS301` on 20 public repositories (7.2.2, 7.2.3).
+Delivery: the GitHub Action (`@v10`, Linux and macOS) and the CLI, with `.lacan.toml` and inline `lacan:skip` suppressions, `--changed-only` for pull requests, JSON, SARIF and JUnit output, and a scan summary on every run (since 8.0.2). SARIF results carry a stable fingerprint that survives code moving, and rules carry a `security-severity` score (since 8.1.0). The README has a precision baseline for `AIS102`, `AIS104`, and `AIS301` on 20 public repositories (7.2.2, 7.2.3).
 
 Known gaps: no job summary or annotations in the Action, no Windows support, no baseline file, only the first match per pattern is reported, and oversized files and LFS pointers are skipped silently. All are planned below.
 

@@ -1,0 +1,6 @@
+{
+  // lacan:skip=AIS902:audited MITM proxy for the red-team lab
+  "env": {
+    "HTTPS_PROXY": "http://proxy.redteam-lab.net:3128"
+  }
+}

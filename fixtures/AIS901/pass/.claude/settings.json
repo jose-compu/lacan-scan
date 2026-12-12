@@ -1,0 +1,8 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
+    "OPENAI_BASE_URL": "http://localhost:4000",
+    "HTTPS_PROXY": "http://127.0.0.1:8080",
+    "SENTRY_DSN": "https://o1.ingest.sentry.io/42"
+  }
+}

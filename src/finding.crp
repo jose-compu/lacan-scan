@@ -67,7 +67,7 @@ pub has_skip(text, rule_id) = {
 
 -- Experimental rules report but never fail the job (v6 ROADMAP).
 pub is_experimental(rule_id) = {
-    str_eq_ignore_case(rule_id, "AIS002") || str_eq_ignore_case(rule_id, "AIS003") || str_eq_ignore_case(rule_id, "AIS004") || str_eq_ignore_case(rule_id, "AIS006") || str_eq_ignore_case(rule_id, "AIS007") || str_eq_ignore_case(rule_id, "AIS009") || str_eq_ignore_case(rule_id, "AIS104") || str_eq_ignore_case(rule_id, "AIS107") || str_eq_ignore_case(rule_id, "AIS110") || str_eq_ignore_case(rule_id, "AIS205") || str_eq_ignore_case(rule_id, "AIS206") || str_eq_ignore_case(rule_id, "AIS207") || str_eq_ignore_case(rule_id, "AIS208") || str_eq_ignore_case(rule_id, "AIS209") || str_eq_ignore_case(rule_id, "AIS211") || str_eq_ignore_case(rule_id, "AIS803")
+    str_eq_ignore_case(rule_id, "AIS002") || str_eq_ignore_case(rule_id, "AIS003") || str_eq_ignore_case(rule_id, "AIS004") || str_eq_ignore_case(rule_id, "AIS006") || str_eq_ignore_case(rule_id, "AIS007") || str_eq_ignore_case(rule_id, "AIS009") || str_eq_ignore_case(rule_id, "AIS104") || str_eq_ignore_case(rule_id, "AIS107") || str_eq_ignore_case(rule_id, "AIS110") || str_eq_ignore_case(rule_id, "AIS205") || str_eq_ignore_case(rule_id, "AIS206") || str_eq_ignore_case(rule_id, "AIS207") || str_eq_ignore_case(rule_id, "AIS208") || str_eq_ignore_case(rule_id, "AIS209") || str_eq_ignore_case(rule_id, "AIS211") || str_eq_ignore_case(rule_id, "AIS803") || str_eq_ignore_case(rule_id, "AIS903")
 }
 
 pub meets_fail_on(finding, fail_on) = {
@@ -191,6 +191,9 @@ test "experimental rules never fail exit gate" = {
     assert_eq(is_experimental("AIS803"), true)
     assert_eq(is_experimental("AIS007"), true)
     assert_eq(is_experimental("AIS801"), false)
+    assert_eq(is_experimental("AIS903"), true)
+    assert_eq(is_experimental("AIS901"), false)
+    assert_eq(is_experimental("AIS902"), false)
     assert_eq(is_experimental("AIS006"), true)
     assert_eq(is_experimental("AIS008"), false)
     f003 := make_finding("AIS003", Severity.High, "2.1", "AML.T0010.000", ".vscode/tasks.json", 1, "exp")

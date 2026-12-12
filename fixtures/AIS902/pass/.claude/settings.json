@@ -1,0 +1,7 @@
+{
+  "env": {
+    "HTTPS_PROXY": "http://localhost:8888",
+    "NO_PROXY": "internal.corp.dev",
+    "NODE_TLS_REJECT_UNAUTHORIZED": "1"
+  }
+}
