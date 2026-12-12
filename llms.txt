@@ -1,8 +1,8 @@
 # Lacan Scan
 
-> Static AI-safety scanner for Git repositories. CLI binary `lacan`, Cargo package `lacan-scan`, GitHub Action `jose-compu/lacan-scan@v9`. Emits SARIF for GitHub code scanning.
+> Static AI-safety scanner for Git repositories. CLI binary `lacan`, Cargo package `lacan-scan`, GitHub Action `jose-compu/lacan-scan@v10`. Emits SARIF for GitHub code scanning.
 
-Current release: v9.1.1 (floating Action tag @v9, binary version input "9" or "9.1.1").
+Current release: v10.0.0 (floating Action tag @v10, binary version input "10" or "10.0.0"). New in v10.0.0: AIS901 (HIGH) agent settings that set a model API base URL to a non-provider host; AIS902 (HIGH) agent settings with a remote proxy or TLS checks off; AIS903 (MEDIUM, experimental) the same base URL in .env, .envrc or devcontainer env. Pack: endpoint.
 License: Apache-2.0
 Site: https://jose-compu.github.io/lacan-scan/
 Repository: https://github.com/jose-compu/lacan-scan
@@ -24,8 +24,8 @@ Do this when the user asks to add Lacan Scan, lacan-scan, or an AI-safety CI gat
 6. Verify: after merge, the workflow run should appear under Actions; SARIF goes to Security → Code scanning (not as a downloadable artifact).
 
 Pin rules:
-- Action ref: jose-compu/lacan-scan@v9 (tracks v9.*)
-- Binary input version: "9" (floating major) or "9.1.1" (fixed)
+- Action ref: jose-compu/lacan-scan@v10 (tracks v10.*)
+- Binary input version: "10" (floating major) or "10.0.0" (fixed)
 - For pull_request changed-only scans, checkout with fetch-depth: 0
 
 Do not invent other Action names. The package on crates.io is lacan-scan; the CLI binary is lacan.
