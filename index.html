@@ -164,7 +164,7 @@
     sarif_file: lacan.sarif
     category: lacan</code></pre>
       </div>
-      <p class="note">Full workflow (including <code>on:</code>, <code>permissions</code>, and <code>checkout</code> with <code>fetch-depth: 0</code>): <a href="workflows/lacan.yml">workflows/lacan.yml</a>. Pin Action <code>@v11</code> and binary <code>version: "11"</code> (or <code>"11.0.0"</code> for a fixed artifact). Earlier rule lines remain on <code>@v1</code>–<code>@v8</code>. Skip a false positive with <code>.lacan.toml</code> or <code># lacan:skip=AIS008:reason</code>. Experimental rules report and never fail the job.</p>
+      <p class="note">Full workflow (including <code>on:</code>, <code>permissions</code>, and <code>checkout</code> with <code>fetch-depth: 0</code>): <a href="workflows/lacan.yml">workflows/lacan.yml</a>. Pin Action <code>@v11</code> and binary <code>version: "11"</code> (or <code>"11.0.0"</code> for a fixed artifact). Earlier rule lines remain on <code>@v1</code>–<code>@v10</code>. Skip a false positive with <code>.lacan.toml</code> or <code># lacan:skip=AIS008:reason</code>. Experimental rules report and never fail the job.</p>
       <p class="aside">
         <img class="badge" src="assets/logo-action-badge.png" alt="Lacan Scan badge" width="280" />
       </p>
@@ -338,7 +338,7 @@ lacan scan . --skip-rules AIS102</code></pre>
         <tbody>
           <tr><td>v11</td><td><code>@v11</code></td><td>11.0.0 AIS1001 / AIS1002 agent approval and sandbox bypass (blocking); experimental AIS1003 agent launches with safety switches off</td></tr>
           <tr><td>v10</td><td><code>@v10</code></td><td>10.0.0 AIS901 / AIS902 model API endpoint hijacking (blocking); experimental AIS903 base URLs in auto-loaded env files</td></tr>
-          <tr><td>v9</td><td><code>@v11</code></td><td>9.1.0 experimental AIS007 agent permission wildcards; 9.0.0 AIS801 / AIS802 poisoned tool definitions (blocking); experimental AIS803 tool shadowing</td></tr>
+          <tr><td>v9</td><td><code>@v9</code></td><td>9.1.0 experimental AIS007 agent permission wildcards; 9.0.0 AIS801 / AIS802 poisoned tool definitions (blocking); experimental AIS803 tool shadowing</td></tr>
           <tr><td>v8</td><td><code>@v8</code></td><td>8.1.0 stable SARIF fingerprints and <code>security-severity</code>; 8.0.4 AIS203 reports each Hugging Face model load; 8.0.3 false-positive fixes; 8.0.2 scan summary line; 8.0.0 AIS701 / AIS702 instruction-file backdoors</td></tr>
           <tr><td>v7</td><td><code>@v7</code></td><td>7.6.0 experimental AIS006; 7.5.0 experimental AIS009; 7.4.0 experimental AIS004; 7.3.0 experimental AIS003; 7.2.3 AIS102 patch; 7.2.2 precision baseline; 7.2.1 fixture patch; 7.2.0 experimental AIS104; 7.1.0 experimental AIS002; 7.0.0 AIS301 flow</td></tr>
           <tr><td>v6</td><td><code>@v6</code></td><td>6.1.0 adds experimental AIS107, AIS110, AIS205–207, AIS211; 6.0.0 shipped AIS208–210, AIS304</td></tr>
