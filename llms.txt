@@ -1,8 +1,8 @@
 # Lacan Scan
 
-> Static AI-safety scanner for Git repositories. CLI binary `lacan`, Cargo package `lacan-scan`, GitHub Action `jose-compu/lacan-scan@v10`. Emits SARIF for GitHub code scanning.
+> Static AI-safety scanner for Git repositories. CLI binary `lacan`, Cargo package `lacan-scan`, GitHub Action `jose-compu/lacan-scan@v11`. Emits SARIF for GitHub code scanning.
 
-Current release: v10.0.0 (floating Action tag @v10, binary version input "10" or "10.0.0"). New in v10.0.0: AIS901 (HIGH) agent settings that set a model API base URL to a non-provider host; AIS902 (HIGH) agent settings with a remote proxy or TLS checks off; AIS903 (MEDIUM, experimental) the same base URL in .env, .envrc or devcontainer env. Pack: endpoint.
+Current release: v11.0.0 (floating Action tag @v11, binary version input "11" or "11.0.0"). New in v11.0.0: AIS1001 (HIGH) agent settings that turn off approval prompts for every action; AIS1002 (HIGH) agent settings that turn off the sandbox or the MCP server trust prompt; AIS1003 (MEDIUM, experimental) scripts and CI that launch an agent with approvals or the sandbox off. Pack: approval. v10.0.0 added AIS901-AIS903 (model API endpoint hijacking, pack: endpoint).
 License: Apache-2.0
 Site: https://jose-compu.github.io/lacan-scan/
 Repository: https://github.com/jose-compu/lacan-scan
@@ -24,8 +24,8 @@ Do this when the user asks to add Lacan Scan, lacan-scan, or an AI-safety CI gat
 6. Verify: after merge, the workflow run should appear under Actions; SARIF goes to Security → Code scanning (not as a downloadable artifact).
 
 Pin rules:
-- Action ref: jose-compu/lacan-scan@v10 (tracks v10.*)
-- Binary input version: "10" (floating major) or "10.0.0" (fixed)
+- Action ref: jose-compu/lacan-scan@v11 (tracks v11.*)
+- Binary input version: "11" (floating major) or "11.0.0" (fixed)
 - For pull_request changed-only scans, checkout with fetch-depth: 0
 
 Do not invent other Action names. The package on crates.io is lacan-scan; the CLI binary is lacan.
