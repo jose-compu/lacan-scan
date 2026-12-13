@@ -1,0 +1,4 @@
+{
+  "_comment": "lacan:skip=AIS1002: trusted internal servers only",
+  "enableAllProjectMcpServers": true
+}

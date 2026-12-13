@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": ["Read", "Bash(git status)"],
+    "defaultMode": "acceptEdits"
+  },
+  "enableAllProjectMcpServers": false
+}

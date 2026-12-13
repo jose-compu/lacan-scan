@@ -341,8 +341,8 @@ impl<'a> Cursor<'a> {
         match typ {
             0 | 1 | 7 => self.take(1).map(|_| ()).ok_or(false),
             2 | 3 => self.take(2).map(|_| ()).ok_or(false),
-            4 | 5 | 6 => self.take(4).map(|_| ()).ok_or(false),
-            10 | 11 | 12 => self.take(8).map(|_| ()).ok_or(false),
+            4..=6 => self.take(4).map(|_| ()).ok_or(false),
+            10..=12 => self.take(8).map(|_| ()).ok_or(false),
             8 => {
                 let n = self.u64().ok_or(false)?;
                 if n > 1024 * 1024 {

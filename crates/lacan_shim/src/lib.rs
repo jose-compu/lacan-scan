@@ -6,6 +6,7 @@ mod flow;
 mod inject_match;
 mod agent_perms;
 mod endpoint;
+mod approval;
 mod mcp;
 mod tool_poison;
 mod model_load;
@@ -15,6 +16,7 @@ mod prompt;
 mod sarif;
 pub use agent_perms::{agent_permission_entry, agent_permission_line};
 pub use endpoint::{endpoint_detail, endpoint_line};
+pub use approval::{approval_detail, approval_line};
 pub use mcp::mcp_remote_url_allowed;
 pub use tool_poison::{tool_conceal_line, tool_secret_read_line, tool_shadow_line};
 pub use flow::llm_sink_line;
@@ -434,8 +436,8 @@ fn mark_subdivision_flag_tag_chars(chars: &[char], allowed: &mut [bool]) {
             i += 1;
         }
         if (2..=7).contains(&letters) && i < chars.len() && chars[i] as u32 == CANCEL_TAG {
-            for j in start..=i {
-                allowed[j] = true;
+            for slot in allowed.iter_mut().take(i + 1).skip(start) {
+                *slot = true;
             }
             i += 1;
         }
@@ -749,7 +751,7 @@ fn b64_val(c: u8) -> Option<u8> {
 
 fn decode_b64_utf8(s: &str) -> Option<String> {
     let mut padded = s.as_bytes().to_vec();
-    while padded.len() % 4 != 0 {
+    while !padded.len().is_multiple_of(4) {
         padded.push(b'=');
     }
     let mut bytes = Vec::with_capacity(padded.len() / 4 * 3);
@@ -779,7 +781,7 @@ fn decode_b64_utf8(s: &str) -> Option<String> {
 
 fn decode_hex_utf8(s: &str) -> Option<String> {
     let hex = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
-    if hex.len() < 32 || hex.len() % 2 != 0 {
+    if hex.len() < 32 || !hex.len().is_multiple_of(2) {
         return None;
     }
     let mut bytes = Vec::with_capacity(hex.len() / 2);

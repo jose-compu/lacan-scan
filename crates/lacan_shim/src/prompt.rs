@@ -270,16 +270,14 @@ fn system_call_sink(node: Node, src: &[u8], tainted: &HashSet<String>) -> Option
             }
         }
         // TS object: system: tainted or systemPrompt: tainted inside with:/args
-        if child.kind() == "object" || child.kind() == "dictionary" {
-            if object_has_system_taint(child, src, tainted) {
+        if (child.kind() == "object" || child.kind() == "dictionary")
+            && object_has_system_taint(child, src, tainted) {
                 return Some(node.start_position().row as i64 + 1);
             }
-        }
-        if child.kind() == "pair" {
-            if pair_is_system_taint(child, src, tainted) {
+        if child.kind() == "pair"
+            && pair_is_system_taint(child, src, tainted) {
                 return Some(node.start_position().row as i64 + 1);
             }
-        }
     }
     None
 }

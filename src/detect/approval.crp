@@ -1,0 +1,109 @@
+-- Agent approval and sandbox bypass (v11.0).
+--
+-- A committed agent settings file can switch off the agent's safety controls
+-- for everyone who opens the repository: approval prompts ("YOLO mode"), the
+-- command sandbox, or the trust prompt for project MCP servers. A later prompt
+-- injection then runs commands with no human in the loop. Scripts and CI that
+-- launch an agent with the same switches off are reported as experimental.
+
+use finding { Finding, Severity, make_finding, has_skip, concat_findings }
+use lacan_shim { read_text, approval_line, approval_detail }
+
+one_finding(id, severity, path, text, message) -> vec<Finding> = {
+    out := new()
+    if !has_skip(text, id) {
+        line := approval_line(id, path, text)
+        if line > 0 {
+            push(out, make_finding(id, severity, "11.0", "AML.T0051.000", path, line,
+                message ++ ": " ++ approval_detail(id, path, text)))
+        }
+    }
+    out
+}
+
+pub ais1001(path, text) -> vec<Finding> = {
+    one_finding("AIS1001", Severity.High, path, text,
+        "Agent settings turn off approval prompts for every action")
+}
+
+pub ais1002(path, text) -> vec<Finding> = {
+    one_finding("AIS1002", Severity.High, path, text,
+        "Agent settings turn off the sandbox or the MCP server trust prompt")
+}
+
+pub ais1003(path, text) -> vec<Finding> = {
+    one_finding("AIS1003", Severity.Medium, path, text,
+        "Script or automation launches an AI agent with approvals or the sandbox off (experimental)")
+}
+
+pub scan_approval(path, text) -> vec<Finding> = {
+    concat_findings(concat_findings(ais1001(path, text), ais1002(path, text)), ais1003(path, text))
+}
+
+test "ais1001 fail claude bypass" = {
+    text := read_text("../../fixtures/AIS1001/fail/.claude/settings.json", 100000)
+    fs := ais1001(".claude/settings.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS1001")
+    assert_eq(fs[0].line, 4)
+}
+
+test "ais1001 fail vscode auto approve" = {
+    text := read_text("../../fixtures/AIS1001/fail/.vscode/settings.json", 100000)
+    assert_eq(len(ais1001(".vscode/settings.json", text)), 1)
+}
+
+test "ais1001 fail codex never" = {
+    text := read_text("../../fixtures/AIS1001/fail/.codex/config.toml", 100000)
+    assert_eq(len(ais1001(".codex/config.toml", text)), 1)
+}
+
+test "ais1001 pass safe modes" = {
+    text := read_text("../../fixtures/AIS1001/pass/.claude/settings.json", 100000)
+    assert_eq(len(scan_approval(".claude/settings.json", text)), 0)
+}
+
+test "ais1001 pass other path" = {
+    text := read_text("../../fixtures/AIS1001/fail/.claude/settings.json", 100000)
+    assert_eq(len(scan_approval("docs/settings.json", text)), 0)
+}
+
+test "ais1002 fail codex full access" = {
+    text := read_text("../../fixtures/AIS1002/fail/.codex/config.toml", 100000)
+    fs := ais1002(".codex/config.toml", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS1002")
+}
+
+test "ais1002 fail claude mcp trust" = {
+    text := read_text("../../fixtures/AIS1002/fail/.claude/settings.json", 100000)
+    assert_eq(len(ais1002(".claude/settings.json", text)), 1)
+}
+
+test "ais1002 pass workspace write" = {
+    text := read_text("../../fixtures/AIS1002/pass/.codex/config.toml", 100000)
+    assert_eq(len(scan_approval(".codex/config.toml", text)), 0)
+}
+
+test "ais1002 respects skip" = {
+    text := read_text("../../fixtures/AIS1002/pass/skip/.claude/settings.json", 100000)
+    assert_eq(len(ais1002(".claude/settings.json", text)), 0)
+}
+
+test "ais1003 fail script" = {
+    text := read_text("../../fixtures/AIS1003/fail/scripts/fix.sh", 100000)
+    fs := ais1003("scripts/fix.sh", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS1003")
+    assert_eq(fs[0].line, 3)
+}
+
+test "ais1003 pass plain launch" = {
+    text := read_text("../../fixtures/AIS1003/pass/scripts/review.sh", 100000)
+    assert_eq(len(scan_approval("scripts/review.sh", text)), 0)
+}
+
+test "ais1003 pass docs" = {
+    text := read_text("../../fixtures/AIS1003/fail/scripts/fix.sh", 100000)
+    assert_eq(len(scan_approval("docs/fix.md", text)), 0)
+}
