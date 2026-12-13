@@ -2,7 +2,7 @@
 
 > Static AI-safety scanner for Git repositories. CLI binary `lacan`, Cargo package `lacan-scan`, GitHub Action `jose-compu/lacan-scan@v11`. Emits SARIF for GitHub code scanning.
 
-Current release: v11.0.0 (floating Action tag @v11, binary version input "11" or "11.0.0"). New in v11.0.0: AIS1001 (HIGH) agent settings that turn off approval prompts for every action; AIS1002 (HIGH) agent settings that turn off the sandbox or the MCP server trust prompt; AIS1003 (MEDIUM, experimental) scripts and CI that launch an agent with approvals or the sandbox off. Pack: approval. v10.0.0 added AIS901-AIS903 (model API endpoint hijacking, pack: endpoint).
+Current release: v11.0.0 (floating Action tag @v11, binary version input "11" or "11.0.0"). New in v11.0.0: AIS1001 (HIGH) agent settings that turn off approval prompts for every action; AIS1002 (HIGH) agent settings that turn off the sandbox or the MCP server trust prompt; AIS1003 (MEDIUM, experimental) scripts and CI that launch an agent with approvals or the sandbox off. Pack: approval. v10.0.0 added AIS901-AIS903 (model API endpoint hijacking, pack: endpoint). v9.1.0 added experimental AIS007 (agent permission wildcards) and v9.0.0 added AIS801-AIS803 (poisoned tool definitions, pack: tooldef).
 License: Apache-2.0
 Site: https://jose-compu.github.io/lacan-scan/
 Repository: https://github.com/jose-compu/lacan-scan

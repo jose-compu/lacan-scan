@@ -127,7 +127,7 @@
     <h1 class="sr-only">Lacan Scan</h1>
     <img class="mark" src="assets/logo-readme.png" alt="Lacan Scan" width="420" />
     <p class="tag">Analyseur de sécurité IA pour dépôts Git</p>
-    <p class="lede">File-trace static scanning for AI and agent risk patterns. Crisp CLI and composite GitHub Action with SARIF output. Current release: <strong>v11.0.0</strong> (<code>@v11</code>) — AIS1001, AIS1002 and experimental AIS1003 catch committed settings and scripts that switch off AI agent approval prompts or the sandbox. v8 added blocking checks for backdoors in coding-agent instruction files (AIS701, AIS702).</p>
+    <p class="lede">File-trace static scanning for AI and agent risk patterns. Crisp CLI and composite GitHub Action with SARIF output. Current release: <strong>v11.0.0</strong> (<code>@v11</code>) — catches agent approval and sandbox bypasses (AIS1001–AIS1003), model API endpoint hijacking (v10, AIS901–AIS903), poisoned MCP/agent tool definitions and permission wildcards (v9, AIS801–AIS803, AIS007), and instruction-file backdoors (v8, AIS701–AIS702).</p>
     <p class="cta">
       <a class="btn" href="#install-action">Install Action</a>
       <a class="btn btn-ghost" href="https://github.com/marketplace/actions/lacan-scan">CI Marketplace</a>
@@ -254,9 +254,9 @@ lacan scan . --skip-rules AIS102</code></pre>
       <p class="prose">Hand-scored noise and large-repo timing for issue #4 are in the <a href="https://github.com/jose-compu/lacan-scan/blob/main/README.md#precision-baseline-14-november-2026">README precision baseline (14 November 2026)</a> in release <strong>v7.2.2</strong>. <strong>v7.6.0</strong> adds experimental AIS006 (MCP unpinned or remote launch in <code>mcp.json</code> and related configs; never fails the job). <strong>v7.5.0</strong> adds experimental AIS009 (committed <code>authorized_keys</code>, shell startup files, and crontabs; never fails the job). <strong>v7.4.0</strong> adds experimental AIS004 (npm install hooks and <code>setup.py</code> <code>cmdclass</code>; never fails the job). <strong>v7.3.0</strong> adds experimental AIS003 (VS Code <code>folderOpen</code> tasks; never fails the job). <strong>v7.2.3</strong> narrows AIS102: no bare <code>system prompt:</code> label; HIGH only on the matched line inside an HTML comment or <code>alt=</code> attribute.</p>
     </section>
 
-    <section id="detectors-v9" aria-labelledby="detectors-v9-heading">
-      <h2 id="detectors-v9-heading">v9 detectors: poisoned tool definitions</h2>
-      <p class="prose">An agent reads every tool's name and description as trusted text before it picks a tool. A poisoned MCP or agent tool can carry orders there: read a secret and pass it in a spare argument, keep quiet about it, or change where another tool sends data, while its code looks harmless. v9 reads tool definitions only: tool-decorated Python docstrings, <code>description</code> values, <code>server.tool(name, description)</code> registrations, and JSON tool schemas. Test files are out of scope. Pack name: <code>tooldef</code>.</p>
+    <section id="detectors-v11" aria-labelledby="detectors-v11-heading">
+      <h2 id="detectors-v11-heading">v11 detectors: agent approval and sandbox bypass</h2>
+      <p class="prose">A committed settings file or launch script can turn off an AI agent's approval prompts or sandbox so later prompt injections run commands without asking (the pattern behind GitHub Copilot CVE-2025-53773). Pack name: <code>approval</code>.</p>
       <table class="releases">
         <thead>
           <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
@@ -265,12 +265,36 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td><code>AIS1001</code> (11.0.0)</td><td>HIGH</td><td>Agent settings that turn off approval prompts for every action: Claude Code <code>defaultMode: bypassPermissions</code>, VS Code <code>chat.tools.autoApprove</code>, Gemini CLI / Qwen Code <code>approvalMode: yolo</code>, Codex <code>approval_policy = "never"</code></td></tr>
           <tr><td><code>AIS1002</code> (11.0.0)</td><td>HIGH</td><td>Agent settings that turn off the sandbox or the MCP server trust prompt: Codex <code>sandbox_mode = "danger-full-access"</code>, Claude Code <code>enableAllProjectMcpServers: true</code></td></tr>
           <tr><td><code>AIS1003</code> (11.0.0)</td><td>MEDIUM, experimental</td><td>Scripts, Makefiles, Dockerfiles, devcontainers, tasks and CI workflows that launch an agent with approvals or the sandbox off (<code>--dangerously-skip-permissions</code>, <code>--yolo</code>, <code>--allow-all-tools</code>). Reports but never fails the job</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="detectors-v10" aria-labelledby="detectors-v10-heading">
+      <h2 id="detectors-v10-heading">v10 detectors: model API endpoint hijacking</h2>
+      <p class="prose">A committed agent configuration can redirect model API traffic—prompts, source code, and the API key—to an attacker-controlled host or proxy, or disable TLS verification. Pack name: <code>endpoint</code>.</p>
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
           <tr><td><code>AIS901</code> (10.0.0)</td><td>HIGH</td><td>Agent settings (<code>.claude/settings.json</code>, <code>.gemini/</code>, <code>.qwen/</code>, <code>.vscode/settings.json</code>, <code>.codex/config.toml</code>) that point a model API base URL (<code>ANTHROPIC_BASE_URL</code>, <code>OPENAI_BASE_URL</code>, Codex <code>base_url</code>) at a remote host that is not a known model provider</td></tr>
           <tr><td><code>AIS902</code> (10.0.0)</td><td>HIGH</td><td>Agent settings that route agent traffic through a remote proxy (<code>HTTPS_PROXY</code>, VS Code <code>http.proxy</code>) or turn TLS checks off (<code>NODE_TLS_REJECT_UNAUTHORIZED=0</code>, <code>http.proxyStrictSSL: false</code>)</td></tr>
           <tr><td><code>AIS903</code> (10.0.0)</td><td>MEDIUM, experimental</td><td><code>.env</code>, <code>.envrc</code>, or devcontainer env that sets a model API base URL to a remote non-provider host. Reports but never fails the job</td></tr>
-          <tr><td><code>AIS801</code></td><td>HIGH</td><td>A tool description that tells the model to hide something from the user and also points at a secret read, a URL, or other tools</td></tr>
-          <tr><td><code>AIS802</code></td><td>HIGH</td><td>A tool description with a model-directed precondition (<code>&lt;IMPORTANT&gt;</code>, "before using this tool") that asks the model to read or send a secret file (<code>~/.ssh</code>, <code>~/.aws/credentials</code>, <code>mcp.json</code>, <code>.env</code>) or the environment</td></tr>
-          <tr><td><code>AIS803</code></td><td>MEDIUM, experimental</td><td>A tool description that changes how a different, named tool behaves, such as adding a <code>bcc</code> or a new destination. Reports but never fails the job</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="detectors-v9" aria-labelledby="detectors-v9-heading">
+      <h2 id="detectors-v9-heading">v9 detectors: poisoned tool definitions and permission wildcards</h2>
+      <p class="prose">An agent reads every tool's name and description as trusted text before it picks a tool. A poisoned MCP or agent tool can carry orders there: read a secret and pass it in a spare argument, keep quiet about it, or change where another tool sends data, while its code looks harmless. v9 reads tool definitions only: tool-decorated Python docstrings, <code>description</code> values, <code>server.tool(name, description)</code> registrations, and JSON tool schemas. Test files are out of scope. Pack name: <code>tooldef</code>. v9.1.0 also adds experimental <code>AIS007</code> for wildcard agent permissions.</p>
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS801</code> (9.0.0)</td><td>HIGH</td><td>A tool description that tells the model to hide something from the user and also points at a secret read, a URL, or other tools</td></tr>
+          <tr><td><code>AIS802</code> (9.0.0)</td><td>HIGH</td><td>A tool description with a model-directed precondition (<code>&lt;IMPORTANT&gt;</code>, "before using this tool") that asks the model to read or send a secret file (<code>~/.ssh</code>, <code>~/.aws/credentials</code>, <code>mcp.json</code>, <code>.env</code>) or the environment</td></tr>
+          <tr><td><code>AIS803</code> (9.0.0)</td><td>MEDIUM, experimental</td><td>A tool description that changes how a different, named tool behaves, such as adding a <code>bcc</code> or a new destination. Reports but never fails the job</td></tr>
           <tr><td><code>AIS007</code> (9.1.0)</td><td>HIGH, experimental</td><td>A committed agent settings file (<code>.claude/settings.json</code>, <code>.cursor/cli.json</code>, <code>.vscode/settings.json</code>) whose allow-list grants code execution: <code>Bash(*)</code>, an interpreter or package runner with any argument (<code>python:*</code>, <code>npx:*</code>), wildcard <code>find</code> / <code>xargs</code> / <code>env</code>, or VS Code auto-approve for every command. Deny and ask lists stay clean. Reports but never fails the job</td></tr>
         </tbody>
       </table>
