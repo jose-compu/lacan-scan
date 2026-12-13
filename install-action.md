@@ -73,7 +73,7 @@ jobs:
 | `config` | empty | Path to `.lacan.toml` (auto-detected under `path` if omitted) |
 
 Action ref: `jose-compu/lacan-scan@v11`  
-Marketplace: https://github.com/marketplace/actions/lacan-scan  
+CI Marketplace: https://github.com/marketplace/actions/lacan-scan  
 Source: https://github.com/jose-compu/lacan-scan/blob/main/action.yml
 
 ## Suppressions

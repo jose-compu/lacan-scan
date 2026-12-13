@@ -6,7 +6,7 @@ Current release: v11.0.0 (floating Action tag @v11, binary version input "11" or
 License: Apache-2.0
 Site: https://jose-compu.github.io/lacan-scan/
 Repository: https://github.com/jose-compu/lacan-scan
-Marketplace: https://github.com/marketplace/actions/lacan-scan
+CI Marketplace: https://github.com/marketplace/actions/lacan-scan
 crates.io: https://crates.io/crates/lacan-scan
 
 ## For coding agents — install the GitHub Action (preferred)
