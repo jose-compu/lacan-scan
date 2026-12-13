@@ -213,12 +213,20 @@ fn sink_line(node: Node, src: &[u8], tainted: &HashSet<String>) -> Option<i64> {
 }
 
 fn is_sink_callee(callee: &str) -> bool {
-    match callee {
-        "eval" | "exec" | "execSync" | "spawn" | "os.system" => true,
-        "subprocess.run" | "subprocess.Popen" | "subprocess.call" => true,
-        "child_process.exec" | "child_process.execSync" | "child_process.spawn" => true,
-        _ => false,
-    }
+    matches!(
+        callee,
+        "eval"
+            | "exec"
+            | "execSync"
+            | "spawn"
+            | "os.system"
+            | "subprocess.run"
+            | "subprocess.Popen"
+            | "subprocess.call"
+            | "child_process.exec"
+            | "child_process.execSync"
+            | "child_process.spawn"
+    )
 }
 
 fn first_arg(call: Node) -> Option<Node> {

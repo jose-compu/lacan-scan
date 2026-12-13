@@ -41,13 +41,12 @@ fn node_in_docstring(node: Node, _src: &[u8]) -> bool {
                 if let Some(first) = body.named_child(0) {
                     if first.kind() == "expression_statement" {
                         if let Some(child) = first.named_child(0) {
-                            if matches!(child.kind(), "string" | "concatenated_string") {
-                                if node.start_byte() >= child.start_byte()
+                            if matches!(child.kind(), "string" | "concatenated_string")
+                                && node.start_byte() >= child.start_byte()
                                     && node.end_byte() <= child.end_byte()
                                 {
                                     return true;
                                 }
-                            }
                         }
                     }
                 }

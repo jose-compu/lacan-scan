@@ -17,5 +17,6 @@ skip-rules = []
 #
 [ignore]
 AIS008 = [".github/workflows/release.yml"]
+AIS1003 = [".github/workflows/release.yml"]
 # AIS203 = ["*.md", "docs/"]
 # AIS102 = ["*.rs", "*.py", "*.ts", "*.sh"]

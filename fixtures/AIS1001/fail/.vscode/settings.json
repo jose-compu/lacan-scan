@@ -1,0 +1,5 @@
+{
+  // Let the agent work without prompts
+  "editor.formatOnSave": true,
+  "chat.tools.autoApprove": true,
+}
