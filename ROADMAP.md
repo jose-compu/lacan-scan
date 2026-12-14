@@ -1,33 +1,33 @@
 # Lacan Scan roadmap
 
-Last updated 14 December 2026, after v12.0.0. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
+Last updated 14 December 2026, after v12.1.0. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
 
 ## Versioning rule
 
 | Bump | Meaning | Example |
 | --- | --- | --- |
 | **MAJOR** | A new attack type or category | v12.0.0 added CI takeover checks (`AIS010`, `AIS011`, experimental `AIS013`); v11.0.0 added agent approval and sandbox bypass checks (`AIS1001`, `AIS1002`, experimental `AIS1003`) |
-| **MINOR** | New cases for an existing attack type, or new output and Action features | v9.1.0 added experimental `AIS007`; v8.1.0 added SARIF fingerprints and `security-severity` |
+| **MINOR** | New cases for an existing attack type, or new output and Action features | v12.1.0 added experimental `AIS012`, `AIS503`, `AIS505`, `AIS506` and widened `AIS002`; v9.1.0 added experimental `AIS007`; v8.1.0 added SARIF fingerprints and `security-severity` |
 | **PATCH** | A false-positive or bug fix. False-positive fixes are bundled into one patch | v8.0.3 closed 15 false-positive reports; v8.0.4 made `AIS203` judge each model load on its own |
 
 New blocking rules arrive only in a major version, so `@v12` never starts failing a mainline after a minor or patch update. Experimental rules report findings but never fail the job. Each issue below names its expected bump.
 
-## Where we are: v12.0.0
+## Where we are: v12.1.0
 
-50 rule ids ship. 31 are blocking at `--fail-on HIGH` or lower; 19 are experimental. Implementation is Crisp plus a Rust shim (regex, tree-sitter for Python and TypeScript, a sandboxed template renderer, binary readers for model files).
+54 rule ids ship. 31 are blocking at `--fail-on HIGH` or lower; 23 are experimental. Implementation is Crisp plus a Rust shim (regex, tree-sitter for Python and TypeScript, a sandboxed template renderer, binary readers for model files).
 
 | Area | Rules | Notes |
 | --- | --- | --- |
-| Agent and repository execution | `AIS001` git hooks and `core.hooksPath`; `AIS008` reverse-shell and pipe-to-shell primitives; experimental `AIS002` untrusted CI input into an AI step with secrets or write access, `AIS003` VS Code tasks that run on folder open, `AIS004` install-time scripts, `AIS006` unpinned or remote MCP servers, `AIS007` agent permission allow-lists that grant code execution, `AIS009` committed `authorized_keys`, shell startup files, crontabs | `AIS002` and `AIS006` are shipped in a narrow form; the wider cases are in [#6](https://github.com/jose-compu/lacan-scan/issues/6) and [#140](https://github.com/jose-compu/lacan-scan/issues/140) |
+| Agent and repository execution | `AIS001` git hooks and `core.hooksPath`; `AIS008` reverse-shell and pipe-to-shell primitives; experimental `AIS002` untrusted CI input into an AI step with secrets or write access, or written straight into a `run:` script (12.1.0), `AIS003` VS Code tasks that run on folder open, `AIS004` install-time scripts, `AIS006` unpinned or remote MCP servers, `AIS007` agent permission allow-lists that grant code execution, `AIS009` committed `authorized_keys`, shell startup files, crontabs | `AIS002` and `AIS006` are shipped in a narrow form; the wider cases are in [#159](https://github.com/jose-compu/lacan-scan/issues/159) and [#140](https://github.com/jose-compu/lacan-scan/issues/140) |
 | Prompt and instruction injection | `AIS101` invisible and bidirectional Unicode; `AIS102` override phrases; `AIS103` chat control tokens; `AIS105` text aimed at safety reviewers; `AIS106` chat-template injection primitives; `AIS108` special-token tokenization; `AIS109` payloads hidden in encodings; experimental `AIS104` data reaching a system prompt, `AIS107` content-dependent chat templates, `AIS110` RAG text addressed to the model | `AIS104` is same-function only |
 | Instruction-file backdoors (v8) | `AIS701` concealed comment in an agent rules file; `AIS702` instruction to add a network call | Blocking; only on agent instruction files |
 | Poisoned tool definitions (v9) | `AIS801` tool description hides an action from the user; `AIS802` tool description makes the model read a secret file or the environment; experimental `AIS803` tool description changes how another tool sends data | Only on tool definitions in Python, JavaScript, TypeScript and JSON; test files are out of scope |
 | Model API endpoint hijacking (v10) | `AIS901` agent settings send model API traffic to a non-provider host; `AIS902` agent settings route traffic through a remote proxy or turn TLS checks off; experimental `AIS903` auto-loaded env files set a non-provider model API base URL | Only on agent settings files (`.claude/`, `.gemini/`, `.qwen/`, `.vscode/settings.json`, `.codex/config.toml`) and `.env`, `.envrc`, devcontainer files |
 | Agent approval and sandbox bypass (v11) | `AIS1001` agent settings turn off approval prompts for every action; `AIS1002` agent settings turn off the sandbox or the MCP server trust prompt; experimental `AIS1003` scripts and CI launch an agent with approvals or the sandbox off | Only on agent settings files (`.claude/`, `.gemini/`, `.qwen/`, `.vscode/settings.json`, `.codex/config.toml`) and on scripts, task runners, containers and CI workflows |
-| CI takeover (v12) | `AIS010` workflows and scripts approve pull requests, edit branch protection or rulesets, or rewrite CODEOWNERS; `AIS011` CI jobs register a self-hosted runner that outlives the job; experimental `AIS013` security steps marked `continue-on-error` or followed by `\|\| true` | `AIS010` reads CI workflows, scripts and task runners; `AIS011` reads CI definitions only; `AIS013` reads the jobs and steps of GitHub Actions workflows |
+| CI takeover (v12) | `AIS010` workflows and scripts approve pull requests, edit branch protection or rulesets, or rewrite CODEOWNERS; `AIS011` CI jobs register a self-hosted runner that outlives the job; experimental `AIS013` security steps marked `continue-on-error` or followed by `\|\| true`; experimental `AIS012` build-time execution entry points in `pyproject.toml` and Makefiles (12.1.0) | `AIS010` reads CI workflows, scripts and task runners; `AIS011` reads CI definitions only; `AIS013` reads the jobs and steps of GitHub Actions workflows; `AIS012` reads `pyproject.toml` and Makefiles |
 | Model and data supply chain | `AIS202` committed weight files; `AIS203` Hugging Face loads that are unpinned or run remote code; `AIS204` backdoor markers in fine-tune data; `AIS210` output harvesting; experimental `AIS205` malformed safetensors, `AIS206` GGUF anomalies, `AIS207` code-carrying model formats, `AIS208` suspected dataset triggers, `AIS209` safety-stripping data, `AIS211` localized weight changes | `AIS201` (pickle opcode walk) is not implemented: [#14](https://github.com/jose-compu/lacan-scan/issues/14) |
 | LLM input and output | `AIS301` model output reaching `eval` or a shell; `AIS302` keyword-only guardrails; `AIS303` and `AIS304` exposed logprobs | `AIS301` is same-function only |
-| Transcripts and infrastructure | `AIS401` secrets in agent transcripts; `AIS501`, `AIS502` preload variables in container and GPU workloads; `AIS504` public model storage buckets | |
+| Transcripts and infrastructure | `AIS401` secrets in agent transcripts; `AIS501`, `AIS502` preload variables in container and GPU workloads; `AIS504` public model storage buckets; experimental `AIS503` inference servers exposed without an API key, `AIS505` loader hijack in GPU images, `AIS506` NVIDIA Container Toolkit below 1.17.8 (12.1.0) | `AIS506` cites CVE-2025-23266, CVE-2025-23359 and CVE-2024-0132 |
 
 Delivery: the GitHub Action (`@v12`, Linux and macOS) and the CLI, with `.lacan.toml` and inline `lacan:skip` suppressions, `--changed-only` for pull requests, JSON, SARIF and JUnit output, and a scan summary on every run (since 8.0.2). SARIF results carry a stable fingerprint that survives code moving, and rules carry a `security-severity` score (since 8.1.0). The README has a precision baseline for `AIS102`, `AIS104`, and `AIS301` on 20 public repositories (7.2.2, 7.2.3).
 
@@ -66,11 +66,10 @@ Each rule ships experimental first, with pass and fail fixtures and a precision 
 
 | Item | Issue | Bump |
 | --- | --- | --- |
-| `AIS503` inference server exposed without an API key (replaces #15, closed before a rule shipped) | [#138](https://github.com/jose-compu/lacan-scan/issues/138) | MINOR |
 | Unsafe deserialization calls in source code (replaces #116, closed before a rule shipped) | [#139](https://github.com/jose-compu/lacan-scan/issues/139) | MINOR |
 | `AIS006`: MCP auto-approved tools and inline secrets | [#140](https://github.com/jose-compu/lacan-scan/issues/140) | MINOR |
 | `AIS005`: skills and agent hooks that run commands when loaded, including dynamic context injection in skill files | [#9](https://github.com/jose-compu/lacan-scan/issues/9) | MINOR |
-| `AIS002`: untrusted CI input reaching any `run:` step, not only an AI step | [#6](https://github.com/jose-compu/lacan-scan/issues/6) | MINOR |
+| `AIS002`: untrusted CI input through `$GITHUB_ENV`, step outputs, and reusable workflows | [#159](https://github.com/jose-compu/lacan-scan/issues/159) | MINOR |
 | `AIS104`: other prompt concatenation beyond same-function flow | [#13](https://github.com/jose-compu/lacan-scan/issues/13) | MINOR |
 | Windows runner support for the Action and release binaries | [#145](https://github.com/jose-compu/lacan-scan/issues/145) | MINOR |
 
@@ -82,9 +81,6 @@ Each rule ships experimental first, with pass and fail fixtures and a precision 
 | `AIS201`: walk pickle opcodes against an import allowlist, never unpickling | [#14](https://github.com/jose-compu/lacan-scan/issues/14) | Needs a real corpus of benign checkpoints before it can gate; see research notes |
 | Parse JSON/JSONC, YAML, and TOML in the shim | [#27](https://github.com/jose-compu/lacan-scan/issues/27) | Today config rules use regex and plain JSON |
 | `--baseline` file | [#61](https://github.com/jose-compu/lacan-scan/issues/61) | The gate before any experimental rule becomes blocking in a major |
-| `AIS012` build-time execution entry points | [#33](https://github.com/jose-compu/lacan-scan/issues/33) | |
-| `AIS505` preload variables in GPU images | [#35](https://github.com/jose-compu/lacan-scan/issues/35) | `AIS501` and `AIS502` already cover most of this; confirm what is left before scheduling |
-| `AIS506` NVIDIA Container Toolkit at a vulnerable version | [#36](https://github.com/jose-compu/lacan-scan/issues/36) | |
 | `AIS402` credential read to network use in a transcript | [#51](https://github.com/jose-compu/lacan-scan/issues/51) | Deterministic only |
 | `AIS403` agent edits its own hooks, settings, or monitor prompts | [#52](https://github.com/jose-compu/lacan-scan/issues/52) | |
 | `AIS601` effective agent authority report | [#59](https://github.com/jose-compu/lacan-scan/issues/59) | Needs `AIS005`, `AIS007`, and `AIS006` first |

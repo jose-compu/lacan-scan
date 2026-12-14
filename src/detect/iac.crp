@@ -1,7 +1,11 @@
 -- IaC detectors (Dockerfile, Kubernetes subset).
+--
+-- v12.1 (experimental, any file class; the shim scopes paths): inference
+-- server exposed without an API key (AIS503), loader hijack in GPU images
+-- (AIS505), NVIDIA Container Toolkit below 1.17.8 (AIS506).
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { re_find_line, str_contains, path_extension, str_to_lower }
+use lacan_shim { re_find_line, str_contains, path_extension, str_to_lower, infra_line, infra_detail, read_text }
 
 pub ais501(path, text) -> vec<Finding> = {
     out := new()
@@ -100,6 +104,37 @@ pub ais504(path, text) -> vec<Finding> = {
     }
 }
 
+infra_finding(id, severity, topic, atlas, path, text, message) -> vec<Finding> = {
+    out := new()
+    if !has_skip(text, id) {
+        line := infra_line(id, path, text)
+        if line > 0 {
+            push(out, make_finding(id, severity, topic, atlas, path, line,
+                message ++ ": " ++ infra_detail(id, path, text)))
+        }
+    }
+    out
+}
+
+pub ais503(path, text) -> vec<Finding> = {
+    infra_finding("AIS503", Severity.Medium, "7.3", "AML.T0040", path, text,
+        "Inference server exposed without an API key (experimental)")
+}
+
+pub ais505(path, text) -> vec<Finding> = {
+    infra_finding("AIS505", Severity.High, "7.2", "AML.T0010.000", path, text,
+        "GPU image loader hijack (experimental)")
+}
+
+pub ais506(path, text) -> vec<Finding> = {
+    infra_finding("AIS506", Severity.High, "7.2", "AML.T0010.000", path, text,
+        "Vulnerable NVIDIA Container Toolkit version (experimental)")
+}
+
+pub scan_infra(path, text) -> vec<Finding> = {
+    concat_findings(concat_findings(ais503(path, text), ais505(path, text)), ais506(path, text))
+}
+
 pub scan_iac(path, text) -> vec<Finding> = {
     acc := concat_findings(ais501(path, text), ais502(path, text))
     concat_findings(acc, ais504(path, text))
@@ -160,4 +195,56 @@ test "ais504 encrypted bucket clean" = {
         "resource aws_s3_bucket checkpoints\nserver_side_encryption_configuration\n"
     )
     assert_eq(len(fs), 0)
+}
+
+test "ais503 fail compose and k8s" = {
+    c := read_text("../../fixtures/AIS503/fail/docker-compose.yml", 100000)
+    fs := ais503("docker-compose.yml", c)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS503")
+    assert_eq(fs[0].line, 6)
+    k := read_text("../../fixtures/AIS503/fail/k8s/vllm.yaml", 100000)
+    assert_eq(len(ais503("k8s/vllm.yaml", k)), 1)
+    d := read_text("../../fixtures/AIS503/fail/Dockerfile", 100000)
+    assert_eq(len(ais503("Dockerfile", d)), 1)
+}
+
+test "ais503 pass loopback and keyed" = {
+    c := read_text("../../fixtures/AIS503/pass/docker-compose.yml", 100000)
+    k := read_text("../../fixtures/AIS503/pass/k8s/vllm.yaml", 100000)
+    d := read_text("../../fixtures/AIS503/pass/Dockerfile", 100000)
+    assert_eq(len(scan_infra("docker-compose.yml", c)), 0)
+    assert_eq(len(scan_infra("k8s/vllm.yaml", k)), 0)
+    assert_eq(len(scan_infra("Dockerfile", d)), 0)
+}
+
+test "ais505 fail gpu image" = {
+    text := read_text("../../fixtures/AIS505/fail/Dockerfile", 100000)
+    fs := ais505("Dockerfile", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS505")
+    assert_eq(fs[0].line, 3)
+}
+
+test "ais505 pass cuda paths" = {
+    text := read_text("../../fixtures/AIS505/pass/Dockerfile", 100000)
+    assert_eq(len(scan_infra("Dockerfile", text)), 0)
+    assert_eq(len(ais501("Dockerfile", text)), 0)
+}
+
+test "ais506 fail old toolkit" = {
+    text := read_text("../../fixtures/AIS506/fail/scripts/install-gpu.sh", 100000)
+    fs := ais506("scripts/install-gpu.sh", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS506")
+    assert_eq(fs[0].line, 3)
+}
+
+test "ais506 pass fixed toolkit" = {
+    text := read_text("../../fixtures/AIS506/pass/scripts/install-gpu.sh", 100000)
+    assert_eq(len(scan_infra("scripts/install-gpu.sh", text)), 0)
+}
+
+test "ais506 respects skip" = {
+    assert_eq(len(ais506("scripts/a.sh", "# lacan:skip=AIS506:air-gapped lab\napt-get install nvidia-container-toolkit=1.17.3-1\n")), 0)
 }
