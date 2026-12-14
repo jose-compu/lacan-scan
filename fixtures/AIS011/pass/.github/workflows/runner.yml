@@ -1,0 +1,13 @@
+name: ephemeral
+on: workflow_dispatch
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    steps:
+      - name: One-job runner
+        run: |
+          ./config.sh --url "https://github.com/$GITHUB_REPOSITORY" --token "$RUNNER_TOKEN" --ephemeral --unattended
+          ./run.sh
+      - name: Clean up
+        if: always()
+        run: ./config.sh remove --token "$RUNNER_TOKEN"

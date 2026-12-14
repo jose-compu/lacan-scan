@@ -1,0 +1,16 @@
+name: security
+on: pull_request
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Container scan
+        uses: aquasecurity/trivy-action@0.28.0
+        continue-on-error: true
+        with:
+          scan-type: fs
+      - name: Dependency audit
+        run: |
+          npm ci
+          npm audit --audit-level=high || true

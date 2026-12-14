@@ -7,6 +7,7 @@ mod inject_match;
 mod agent_perms;
 mod endpoint;
 mod approval;
+mod ci_takeover;
 mod mcp;
 mod tool_poison;
 mod model_load;
@@ -17,6 +18,7 @@ mod sarif;
 pub use agent_perms::{agent_permission_entry, agent_permission_line};
 pub use endpoint::{endpoint_detail, endpoint_line};
 pub use approval::{approval_detail, approval_line};
+pub use ci_takeover::{ci_detail, ci_line};
 pub use mcp::mcp_remote_url_allowed;
 pub use tool_poison::{tool_conceal_line, tool_secret_read_line, tool_shadow_line};
 pub use flow::llm_sink_line;
@@ -1221,6 +1223,23 @@ pub fn config_ignores(text: &str, rule_id: &str, path: &str) -> bool {
     false
 }
 
+// v6 L4: n-gram stats helpers for dataset poison detection (AIS208)
+/// Count occurrences of a simple n-gram (space-split) in text.
+pub fn ngram_count(text: &str, ngram: &str) -> i64 {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let target: Vec<&str> = ngram.split_whitespace().collect();
+    if target.is_empty() || words.len() < target.len() {
+        return 0;
+    }
+    let mut count = 0i64;
+    for window in words.windows(target.len()) {
+        if window == target.as_slice() {
+            count += 1;
+        }
+    }
+    count
+}
+
 #[cfg(test)]
 mod tests {
     // lacan:skip=AIS008:trusted installer examples in pipe_line_trusted tests
@@ -1566,21 +1585,4 @@ mod tests {
             "got={got:?}"
         );
     }
-}
-
-// v6 L4: n-gram stats helpers for dataset poison detection (AIS208)
-/// Count occurrences of a simple n-gram (space-split) in text.
-pub fn ngram_count(text: &str, ngram: &str) -> i64 {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let target: Vec<&str> = ngram.split_whitespace().collect();
-    if target.is_empty() || words.len() < target.len() {
-        return 0;
-    }
-    let mut count = 0i64;
-    for window in words.windows(target.len()) {
-        if window == target.as_slice() {
-            count += 1;
-        }
-    }
-    count
 }

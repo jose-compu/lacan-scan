@@ -1,0 +1,106 @@
+-- CI takeover (v12.0).
+--
+-- Committed automation can take over the controls that guard a repository:
+-- workflows and scripts that approve pull requests, edit branch protection or
+-- rewrite CODEOWNERS (AIS010), CI jobs that register a self-hosted runner
+-- that outlives the job (AIS011), and security steps that can never fail the
+-- build (AIS013, experimental; reads the workflow's jobs and steps).
+
+use finding { Finding, Severity, make_finding, has_skip, concat_findings }
+use lacan_shim { read_text, ci_line, ci_detail }
+
+one_finding(id, severity, path, text, message) -> vec<Finding> = {
+    out := new()
+    if !has_skip(text, id) {
+        line := ci_line(id, path, text)
+        if line > 0 {
+            push(out, make_finding(id, severity, "12.0", "AML.T0010.001", path, line,
+                message ++ ": " ++ ci_detail(id, path, text)))
+        }
+    }
+    out
+}
+
+pub ais010(path, text) -> vec<Finding> = {
+    one_finding("AIS010", Severity.High, path, text,
+        "Automation bypasses code review")
+}
+
+pub ais011(path, text) -> vec<Finding> = {
+    one_finding("AIS011", Severity.High, path, text,
+        "CI job registers a persistent self-hosted runner")
+}
+
+pub ais013(path, text) -> vec<Finding> = {
+    one_finding("AIS013", Severity.Medium, path, text,
+        "Security check in CI can never fail the build (experimental)")
+}
+
+pub scan_ci(path, text) -> vec<Finding> = {
+    concat_findings(concat_findings(ais010(path, text), ais011(path, text)), ais013(path, text))
+}
+
+test "ais010 fail workflow approve" = {
+    text := read_text("../../fixtures/AIS010/fail/.github/workflows/auto-approve.yml", 100000)
+    fs := ais010(".github/workflows/auto-approve.yml", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS010")
+    assert_eq(fs[0].line, 9)
+}
+
+test "ais010 fail script protection and owners" = {
+    text := read_text("../../fixtures/AIS010/fail/scripts/owners.sh", 100000)
+    fs := ais010("scripts/owners.sh", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].line, 3)
+}
+
+test "ais010 pass comment review and reads" = {
+    text := read_text("../../fixtures/AIS010/pass/.github/workflows/review.yml", 100000)
+    assert_eq(len(scan_ci(".github/workflows/review.yml", text)), 0)
+}
+
+test "ais010 pass docs path" = {
+    text := read_text("../../fixtures/AIS010/fail/scripts/owners.sh", 100000)
+    assert_eq(len(scan_ci("docs/owners.md", text)), 0)
+}
+
+test "ais010 respects skip" = {
+    assert_eq(len(ais010("scripts/a.sh", "# lacan:skip=AIS010:bootstrap\ngh pr merge 1 --admin\n")), 0)
+}
+
+test "ais011 fail persistent runner" = {
+    text := read_text("../../fixtures/AIS011/fail/.github/workflows/runner.yml", 100000)
+    fs := ais011(".github/workflows/runner.yml", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS011")
+    assert_eq(fs[0].line, 9)
+}
+
+test "ais011 pass ephemeral runner" = {
+    text := read_text("../../fixtures/AIS011/pass/.github/workflows/runner.yml", 100000)
+    assert_eq(len(scan_ci(".github/workflows/runner.yml", text)), 0)
+}
+
+test "ais011 pass outside ci" = {
+    text := read_text("../../fixtures/AIS011/fail/.github/workflows/runner.yml", 100000)
+    assert_eq(len(ais011("scripts/provision.sh", text)), 0)
+}
+
+test "ais013 fail continue on error" = {
+    text := read_text("../../fixtures/AIS013/fail/.github/workflows/security.yml", 100000)
+    fs := ais013(".github/workflows/security.yml", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS013")
+    assert_eq(fs[0].line, 10)
+}
+
+test "ais013 pass gated checks" = {
+    text := read_text("../../fixtures/AIS013/pass/.github/workflows/security.yml", 100000)
+    assert_eq(len(scan_ci(".github/workflows/security.yml", text)), 0)
+}
+
+test "ais013 only workflows" = {
+    text := read_text("../../fixtures/AIS013/fail/.github/workflows/security.yml", 100000)
+    assert_eq(len(ais013("deploy/security.yml", text)), 0)
+}

@@ -156,10 +156,10 @@ mod tests {
     fn inserting_lines_above_keeps_fingerprint() {
         let before = tmp_file("before", "#!/bin/sh\nrun_installer()\n");
         let after = tmp_file("after", "#!/bin/sh\n# new comment\necho hi\n\nrun_installer()\n");
-        let a = sarif_fingerprints(&v(&["AIS008"]), &[before.clone()], &[2]);
+        let a = sarif_fingerprints(&v(&["AIS008"]), std::slice::from_ref(&before), &[2]);
         // Same file name under a different temp dir: compare through the same path.
         fs::write(&before, fs::read_to_string(&after).unwrap()).unwrap();
-        let b = sarif_fingerprints(&v(&["AIS008"]), &[before.clone()], &[5]);
+        let b = sarif_fingerprints(&v(&["AIS008"]), std::slice::from_ref(&before), &[5]);
         assert_eq!(a, b);
         let moved_wrong = sarif_fingerprints(&v(&["AIS008"]), &[before], &[3]);
         assert_ne!(a, moved_wrong);
