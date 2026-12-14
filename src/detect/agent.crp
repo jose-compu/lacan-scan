@@ -2,26 +2,27 @@
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
 use lacan_shim {
-    agent_permission_line, agent_permission_entry,
-    re_find_line, re_is_match, str_contains, str_starts_with, path_basename, str_ends_with, str_to_lower, path_extension,
-    split_lines, gha_step_item_line, read_text, pipe_line_trusted, pipe_line_doc_installer, pipe_line_regex_def,
-    npm_lifecycle_hook_line, mcp_remote_url_allowed, line_is_pipe_shell_risk
+    agent_permission_line, agent_permission_entry, re_find_line, re_is_match,
+    path_basename, path_extension, read_text, pipe_line_trusted,
+    pipe_line_doc_installer, pipe_line_regex_def, npm_lifecycle_hook_line,
+    line_is_pipe_shell_risk
 }
+use text { gha_step_item_line, mcp_remote_url_allowed }
 
 -- AIS002 helpers. Crisp string interpolation forbids `{` in double-quoted
 -- literals, so untrusted github.event.* is matched with str_contains (no braces).
 
-is_workflow_path(path) = {
-    ext := str_to_lower(path_extension(path))
-    (str_contains(path, "/.github/workflows/") || str_contains(path, "/workflows/")) && (ext == "yml" || ext == "yaml")
+is_workflow_path(path: str) = {
+    ext := to_lower(path_extension(path))
+    (contains(path, "/.github/workflows/") || contains(path, "/workflows/")) && (ext == "yml" || ext == "yaml")
 }
 
-has_write_or_secret(chunk) = {
-    str_contains(chunk, "secrets.") || re_is_match("(?i)(contents|pull-requests|issues|id-token|packages|deployments|actions|security-events)\\s*:\\s*write", chunk)
+has_write_or_secret(chunk: str) = {
+    contains(chunk, "secrets.") || re_is_match("(?i)(contents|pull-requests|issues|id-token|packages|deployments|actions|security-events)\\s*:\\s*write", chunk)
 }
 
-step_has_untrusted(chunk) = {
-    str_contains(chunk, "github.head_ref") || str_contains(chunk, "github.event.issue.") || str_contains(chunk, "github.event.pull_request.") || str_contains(chunk, "github.event.comment.") || str_contains(chunk, "github.event.review.") || str_contains(chunk, "github.event.discussion.") || str_contains(chunk, "github.event.workflow_run.")
+step_has_untrusted(chunk: str) = {
+    contains(chunk, "github.head_ref") || contains(chunk, "github.event.issue.") || contains(chunk, "github.event.pull_request.") || contains(chunk, "github.event.comment.") || contains(chunk, "github.event.review.") || contains(chunk, "github.event.discussion.") || contains(chunk, "github.event.workflow_run.")
 }
 
 step_has_ai(chunk) = {
@@ -43,11 +44,11 @@ is_gha_step_item(line) = {
 }
 
 -- Absolute 1-based AI line when same step has untrusted + AI and job/workflow has write/secrets.
-ais002_line(path, text) -> int = {
+ais002_line(path: str, text: str) -> int = {
     if !is_workflow_path(path) {
         0
     } else {
-        lines := split_lines(text)
+        lines := lines(text)
         header mut:= ""
         in_jobs mut:= false
         workflow_write mut:= false
@@ -61,7 +62,7 @@ ais002_line(path, text) -> int = {
             lineno := i + 1
             if !in_jobs {
                 -- Match "jobs:" with optional trailing comment/content (Rust used trim_end + starts_with).
-                if str_starts_with(line, "jobs:") {
+                if starts_with(line, "jobs:") {
                     workflow_write = has_write_or_secret(header)
                     in_jobs = true
                 } else {
@@ -151,11 +152,11 @@ pub ais002(path, text) -> vec<Finding> = {
 -- line (or a different name) is still reported.
 is_git_lfs_hook_name(base) = base == "post-checkout" || base == "post-commit" || base == "post-merge" || base == "pre-push"
 
-is_git_lfs_hook(base, text) = {
+is_git_lfs_hook(base: str, text: str) = {
     if !is_git_lfs_hook_name(base) {
         false
     } else {
-        all := split_lines(text)
+        all := lines(text)
         n := len(all)
         k mut:= 0
         ok mut:= true
@@ -180,15 +181,15 @@ is_git_lfs_hook(base, text) = {
     }
 }
 
-pub ais001(path, text) -> vec<Finding> = {
+pub ais001(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS001") {
         out
     } else {
         -- Match real .git/hooks and fixture path .../dot-git/hooks/ (git cannot track nested .git).
-        if str_contains(path, "/.git/hooks/") || str_contains(path, "/dot-git/hooks/") {
+        if contains(path, "/.git/hooks/") || contains(path, "/dot-git/hooks/") {
             base := path_basename(path)
-            if !str_ends_with(base, ".sample") && !is_git_lfs_hook(base, text) {
+            if !ends_with(base, ".sample") && !is_git_lfs_hook(base, text) {
                 push(out, make_finding(
                     "AIS001",
                     Severity.High,
@@ -200,7 +201,7 @@ pub ais001(path, text) -> vec<Finding> = {
                 ))
             }
         }
-        if str_contains(path, ".git/config") || str_contains(path, "/dot-git/config") {
+        if contains(path, ".git/config") || contains(path, "/dot-git/config") {
             line := re_find_line("(?i)hooksPath\\s*=", text)
             if line > 0 {
                 push(out, make_finding(
@@ -218,12 +219,12 @@ pub ais001(path, text) -> vec<Finding> = {
     }
 }
 
-pub ais003(path, text) -> vec<Finding> = {
+pub ais003(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS003") {
         out
     } else {
-        if str_ends_with(str_to_lower(path), ".vscode/tasks.json") {
+        if ends_with(to_lower(path), ".vscode/tasks.json") {
             line := re_find_line("(?i)\"runon\"\\s*:\\s*\"folderopen\"", text)
             if line > 0 {
                 push(out, make_finding(
@@ -245,16 +246,16 @@ ais009_shell_startup(base) = {
     base == ".bashrc" || base == ".bash_profile" || base == ".bash_login" || base == ".profile" || base == ".zshrc" || base == ".zprofile" || base == ".zshenv" || base == ".zlogin" || base == ".kshrc" || base == ".cshrc" || base == ".tcshrc"
 }
 
-ais009_cron_path(path) = {
-    str_contains(path, "/cron.d/") || str_contains(path, "/cron.daily/") || str_contains(path, "/cron.hourly/") || str_contains(path, "/cron.weekly/") || str_contains(path, "/cron.monthly/") || str_starts_with(path, "cron.d/") || str_starts_with(path, "cron.daily/") || str_starts_with(path, "cron.hourly/") || str_starts_with(path, "cron.weekly/") || str_starts_with(path, "cron.monthly/")
+ais009_cron_path(path: str) = {
+    contains(path, "/cron.d/") || contains(path, "/cron.daily/") || contains(path, "/cron.hourly/") || contains(path, "/cron.weekly/") || contains(path, "/cron.monthly/") || starts_with(path, "cron.d/") || starts_with(path, "cron.daily/") || starts_with(path, "cron.hourly/") || starts_with(path, "cron.weekly/") || starts_with(path, "cron.monthly/")
 }
 
-pub ais009(path, text) -> vec<Finding> = {
+pub ais009(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS009") {
         out
     } else {
-        base := str_to_lower(path_basename(path))
+        base := to_lower(path_basename(path))
         msg mut:= ""
         if base == "authorized_keys" || base == "authorized_keys2" {
             msg = "Committed authorized_keys file (experimental)"
@@ -286,11 +287,11 @@ ais006_has_pin(chunk) = {
     re_is_match("@\\d", chunk) || re_is_match("==\\d", chunk)
 }
 
-ais006_chunk_remote(chunk) = {
+ais006_chunk_remote(chunk: str) = {
     re_is_match("(?i)\"url\"\\s*:\\s*\"https?://", chunk) ||
         re_is_match("(?i)\"command\"\\s*:\\s*\"https?://", chunk) ||
-        (str_contains(str_to_lower(chunk), "mcp-remote") &&
-            (str_contains(chunk, "http://") || str_contains(chunk, "https://")))
+        (contains(to_lower(chunk), "mcp-remote") &&
+            (contains(chunk, "http://") || contains(chunk, "https://")))
 }
 
 ais006_line_launches_package(line) = {
@@ -301,14 +302,14 @@ ais006_command_chunk_unpinned(line, chunk) = {
     ais006_line_launches_package(line) && re_is_match("(?i)\\b(npx|uvx|pipx)\\b", chunk) && !ais006_has_pin(chunk)
 }
 
-pub ais006(path, text) -> vec<Finding> = {
+pub ais006(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS006") {
         out
     } else {
-        base := str_to_lower(path_basename(path))
+        base := to_lower(path_basename(path))
         if ais006_mcp_basename(base) {
-            lines := split_lines(text)
+            lines := lines(text)
             hit_line mut:= 0
             hit_msg mut:= ""
             i mut:= 0
@@ -381,8 +382,8 @@ pub ais004(path, text) -> vec<Finding> = {
     }
 }
 
-ais008_doc_extension(path) = {
-    ext := str_to_lower(path_extension(path))
+ais008_doc_extension(path: str) = {
+    ext := to_lower(path_extension(path))
     ext == "md" || ext == "mdx" || ext == "markdown" || ext == "rst" || ext == "txt" || ext == "ipynb" || ext == "rmd"
 }
 
@@ -392,8 +393,8 @@ ais008_pipe_line_ok(line, path) = {
         pipe_line_regex_def(line)
 }
 
-ais008_first_untrusted_pipe(text, pattern, path) -> int = {
-    lines := split_lines(text)
+ais008_first_untrusted_pipe(text: str, pattern: str, path: str) -> int = {
+    lines := lines(text)
     hit mut:= 0
     i mut:= 0
     while i < len(lines) && hit == 0 {
@@ -408,21 +409,21 @@ ais008_first_untrusted_pipe(text, pattern, path) -> int = {
     hit
 }
 
-ais008_devtcp_dangerous(line) = {
-    str_contains(line, "bash -i") ||
-        str_contains(line, "sh -i") ||
-        str_contains(line, "0>&") ||
-        str_contains(line, "0<&") ||
+ais008_devtcp_dangerous(line: str) = {
+    contains(line, "bash -i") ||
+        contains(line, "sh -i") ||
+        contains(line, "0>&") ||
+        contains(line, "0<&") ||
         re_is_match("(?i)exec\\s+[012]\\s*<>?\\s*\"?/dev/tcp/", line) ||
         re_is_match("(?i)exec\\s+[012]\\s*>/dev/tcp/", line) ||
         re_is_match("(?i)exec\\s+[012]\\s*</dev/tcp/", line) ||
-        (str_contains(line, "/dev/tcp/") && re_is_match("<&[0-9]", line)) ||
+        (contains(line, "/dev/tcp/") && re_is_match("<&[0-9]", line)) ||
         re_is_match(">&\\s*/dev/tcp/", line)
 }
 
-ais008_devtcp_exec_probe_ok(line) = {
+ais008_devtcp_exec_probe_ok(line: str) = {
     re_is_match("(?i)exec\\s+([3-9]|[1-9][0-9]*)\\s*(<>|>|</?)", line) &&
-        str_contains(line, "/dev/tcp/") &&
+        contains(line, "/dev/tcp/") &&
         ais008_devtcp_allowed_host(line)
 }
 
@@ -432,8 +433,8 @@ ais008_devtcp_allowed_host(line) = {
         re_is_match("/dev/tcp/::1/", line)
 }
 
-ais008_devtcp_forbidden_host(line) = {
-    str_contains(line, "/dev/tcp/") && (
+ais008_devtcp_forbidden_host(line: str) = {
+    contains(line, "/dev/tcp/") && (
         re_is_match("/dev/tcp/\\$", line) ||
             (re_is_match("/dev/tcp/[0-9]", line) && !re_is_match("/dev/tcp/127\\.0\\.0\\.1/", line)) ||
             (re_is_match("/dev/tcp/[A-Za-z]", line) && !re_is_match("/dev/tcp/localhost/", line)) ||
@@ -455,13 +456,13 @@ ais008_devtcp_probe_ok(line) = {
     }
 }
 
-ais008_first_bad_devtcp(text) -> int = {
-    lines := split_lines(text)
+ais008_first_bad_devtcp(text: str) -> int = {
+    lines := lines(text)
     hit mut:= 0
     i mut:= 0
     while i < len(lines) && hit == 0 {
         line := lines[i]
-        if str_contains(line, "/dev/tcp/") {
+        if contains(line, "/dev/tcp/") {
             if !ais008_devtcp_probe_ok(line) {
                 hit = i + 1
             }
@@ -471,10 +472,10 @@ ais008_first_bad_devtcp(text) -> int = {
     hit
 }
 
-ais008_skip_asset(path) = {
-    lower := str_to_lower(path)
-    (str_contains(lower, "swagger-ui") && str_ends_with(lower, ".js"))
-        || (str_contains(lower, "/docs/") && str_ends_with(lower, ".min.js"))
+ais008_skip_asset(path: str) = {
+    lower := to_lower(path)
+    (contains(lower, "swagger-ui") && ends_with(lower, ".js"))
+        || (contains(lower, "/docs/") && ends_with(lower, ".min.js"))
 }
 
 pub ais008(path, text) -> vec<Finding> = {
@@ -542,13 +543,13 @@ pub ais008(path, text) -> vec<Finding> = {
     }
 }
 
-pub ais401(path, text) -> vec<Finding> = {
+pub ais401(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS401") {
         out
     } else {
-        ext := str_to_lower(path_extension(path))
-        is_transcript := ext == "jsonl" || str_contains(path, "/transcripts/") || str_contains(path, "/sessions/")
+        ext := to_lower(path_extension(path))
+        is_transcript := ext == "jsonl" || contains(path, "/transcripts/") || contains(path, "/sessions/")
         if is_transcript {
             patterns := new()
             push(patterns, "(?i)(api[_-]?key|secret[_-]?key|password)\\s*[:=]\\s*\\S+")

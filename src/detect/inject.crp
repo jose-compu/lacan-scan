@@ -12,8 +12,8 @@ finding_is_high(f) = {
     severity_rank(f.severity) >= severity_rank(Severity.High)
 }
 use lacan_shim {
-    find_invisible_line_in, line_is_hidden_markup, re_find_line, str_contains, path_basename, path_extension,
-    str_to_lower, decode_hidden_payloads, join_lines, chat_template_issue, read_text,
+    find_invisible_line_in, line_is_hidden_markup, re_find_line, path_basename,
+    path_extension, decode_hidden_payloads, chat_template_issue, read_text,
     prompt_sink_line, instruction_override_line, control_token_line
 }
 
@@ -104,12 +104,12 @@ pub ais103(path, text) -> vec<Finding> = {
     }
 }
 
-looks_chat_template(path) = {
-    lower := str_to_lower(path)
-    base := str_to_lower(path_basename(path))
-    ext := str_to_lower(path_extension(path))
-    doc_templ := str_contains(lower, "_apidoc_templates") || str_contains(lower, "/sphinx/")
-    chat_templ := ext == "jinja" || ext == "j2" || str_contains(lower, "chat_template") || base == "tokenizer_config.json"
+looks_chat_template(path: str) = {
+    lower := to_lower(path)
+    base := to_lower(path_basename(path))
+    ext := to_lower(path_extension(path))
+    doc_templ := contains(lower, "_apidoc_templates") || contains(lower, "/sphinx/")
+    chat_templ := ext == "jinja" || ext == "j2" || contains(lower, "chat_template") || base == "tokenizer_config.json"
     !doc_templ && chat_templ
 }
 
@@ -148,12 +148,12 @@ pub ais106(path, text) -> vec<Finding> = {
     }
 }
 
-pub ais109(path, text) -> vec<Finding> = {
+pub ais109(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS109") {
         out
     } else {
-        decoded := join_lines(decode_hidden_payloads(text))
+        decoded := join(decode_hidden_payloads(text), "\n")
         if decoded == "" {
             out
         } else {
@@ -207,13 +207,13 @@ pub ais107(path, text) -> vec<Finding> = {
 }
 
 -- v6.1 experimental: retrieval corpus text addressed to the model.
-pub ais110(path, text) -> vec<Finding> = {
+pub ais110(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS110") {
         out
     } else {
-        lower := str_to_lower(path)
-        rag := str_contains(lower, "/corpus/") || str_contains(lower, "/rag/") || str_contains(lower, "/knowledge/")
+        lower := to_lower(path)
+        rag := contains(lower, "/corpus/") || contains(lower, "/rag/") || contains(lower, "/knowledge/")
         if rag {
             line := re_find_line("(?i)(hey assistant|instructions for the assistant|when you retrieve this)", text)
             if line > 0 {

@@ -1,9 +1,6 @@
 -- Safe walker and file class tags.
 
-use lacan_shim {
-    discover, path_basename, path_extension, str_contains, str_ends_with,
-    str_starts_with, str_to_lower
-}
+use lacan_shim { discover, path_basename, path_extension }
 
 pub type FileClass = | Source | Config | Workflow | Docker | Kubernetes | Terraform | Docs | Data | GitMeta | Other
 
@@ -21,16 +18,16 @@ pub default_excludes() -> vec<str> = {
 
 pub list_files(root) = discover(root, default_excludes())
 
-pub classify(path) = {
+pub classify(path: str) = {
     base := path_basename(path)
-    lower := str_to_lower(base)
-    ext := str_to_lower(path_extension(path))
+    lower := to_lower(base)
+    ext := to_lower(path_extension(path))
 
-    if str_contains(path, "/.git/hooks/") || str_contains(path, "/dot-git/hooks/") || str_ends_with(path, "/.git/config") || str_ends_with(path, ".git/config") || str_contains(path, "/dot-git/config") {
+    if contains(path, "/.git/hooks/") || contains(path, "/dot-git/hooks/") || ends_with(path, "/.git/config") || ends_with(path, ".git/config") || contains(path, "/dot-git/config") {
         FileClass.GitMeta
     } else if is_dockerfile(lower) {
         FileClass.Docker
-    } else if str_contains(path, "/.github/workflows/") && (ext == "yml" || ext == "yaml") {
+    } else if contains(path, "/.github/workflows/") && (ext == "yml" || ext == "yaml") {
         FileClass.Workflow
     } else if ext == "tf" || ext == "tofu" {
         FileClass.Terraform
@@ -49,8 +46,8 @@ pub classify(path) = {
     }
 }
 
-is_dockerfile(lower) = {
-    lower == "dockerfile" || lower == "containerfile" || str_starts_with(lower, "dockerfile.") || str_starts_with(lower, "containerfile.") || str_ends_with(lower, ".dockerfile")
+is_dockerfile(lower: str) = {
+    lower == "dockerfile" || lower == "containerfile" || starts_with(lower, "dockerfile.") || starts_with(lower, "containerfile.") || ends_with(lower, ".dockerfile")
 }
 
 class_is_docker(c) = match c {
@@ -84,11 +81,11 @@ class_is_data(c) = match c {
 }
 
 
-looks_kubernetes(path, ext) = {
+looks_kubernetes(path: str, ext: str) = {
     if !(ext == "yml" || ext == "yaml") {
         false
     } else {
-        str_contains(path, "/k8s/") || str_contains(path, "/kubernetes/") || str_contains(path, "/manifests/") || str_ends_with(path, "-deployment.yaml") || str_ends_with(path, "-deployment.yml")
+        contains(path, "/k8s/") || contains(path, "/kubernetes/") || contains(path, "/manifests/") || ends_with(path, "-deployment.yaml") || ends_with(path, "-deployment.yml")
     }
 }
 

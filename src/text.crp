@@ -1,0 +1,175 @@
+-- Small text and list helpers, written in Crisp (moved from lacan_shim in v12.1.1).
+--
+-- Plain string tests (contains, starts_with, to_lower, lines, join...) come from
+-- the Crisp 1.14 prelude (std.string, std.vec) and need no helper here.
+
+-- AIS006: vendor MCP HTTPS endpoints that are allowed as remote servers.
+MCP_VENDOR_HOSTS = ["mcp.linear.app", "mcp.cursor.com", "mcp.figma.com"]
+
+-- Split on commas, trim each part, drop empty parts.
+pub split_csv(s: str) -> vec<str> = {
+    out := new()
+    for part in split(s, ",") {
+        t := trim(part)
+        if t != "" {
+            push(out, "{t}")
+        }
+    }
+    out
+}
+
+-- Copy of xs with item appended.
+pub str_vec_push(xs: vec<str>, item: str) -> vec<str> = {
+    out := new()
+    for x in xs {
+        push(out, "{x}")
+    }
+    push(out, "{item}")
+    out
+}
+
+listed(xs: vec<str>, item: str) -> bool = item in xs
+
+-- Paths of all that also appear in changed, in the order of all.
+pub filter_paths(all: vec<str>, changed: vec<str>) -> vec<str> = {
+    out := new()
+    for p in all {
+        if listed(changed, p) {
+            push(out, "{p}")
+        }
+    }
+    out
+}
+
+-- GitHub Actions step list item: 4 or more leading spaces, then "- ".
+-- Splitting on single spaces gives one empty part per leading space; the first
+-- non-empty part must be exactly "-" with more text (a space) after it.
+pub gha_step_item_line(line: str) -> bool = {
+    parts := split(line, " ")
+    i mut:= 0
+    while i < len(parts) {
+        if parts[i] != "" {
+            return i >= 4 && parts[i] == "-" && i + 1 < len(parts)
+        }
+        i = i + 1
+    }
+    false
+}
+
+window_at(words: vec<str>, target: vec<str>, start: int) -> bool = {
+    j mut:= 0
+    while j < len(target) {
+        if words[start + j] != target[j] {
+            return false
+        }
+        j = j + 1
+    }
+    true
+}
+
+-- AIS208: occurrences of a whitespace-separated n-gram in text.
+pub ngram_count(text: str, ngram: str) -> int = {
+    words := split_whitespace(text)
+    target := split_whitespace(ngram)
+    nw := len(words)
+    nt := len(target)
+    if nt == 0 || nw < nt {
+        0
+    } else {
+        count mut:= 0
+        i mut:= 0
+        while i + nt <= nw {
+            if window_at(words, target, i) {
+                count = count + 1
+            }
+            i = i + 1
+        }
+        count
+    }
+}
+
+-- AIS006: true when an MCP config chunk points at an allowlisted vendor endpoint.
+pub mcp_remote_url_allowed(chunk: str) -> bool = {
+    lower := to_lower(chunk)
+    i mut:= 0
+    while i < len(MCP_VENDOR_HOSTS) {
+        if contains(lower, MCP_VENDOR_HOSTS[i]) {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+-- SARIF security-severity score for a severity name.
+pub sarif_security_severity(severity: str) -> str = {
+    if severity == "CRITICAL" {
+        "9.5"
+    } else {
+        if severity == "HIGH" {
+            "8.0"
+        } else {
+            if severity == "MEDIUM" {
+                "5.5"
+            } else {
+                "3.0"
+            }
+        }
+    }
+}
+
+test "split_csv trims and drops empty parts" = {
+    v := split_csv(" AIS008, ,AIS102 ,")
+    assert_eq(len(v), 2)
+    assert_eq(v[0], "AIS008")
+    assert_eq(v[1], "AIS102")
+    assert_eq(len(split_csv("")), 0)
+}
+
+test "str_vec_push appends a copy" = {
+    a := str_vec_push(new(), "x")
+    b := str_vec_push(a, "y")
+    assert_eq(len(a), 1)
+    assert_eq(len(b), 2)
+    assert_eq(b[1], "y")
+}
+
+test "filter_paths keeps the intersection" = {
+    all := str_vec_push(str_vec_push(new(), "/repo/a.py"), "/repo/b.py")
+    changed := str_vec_push(new(), "/repo/b.py")
+    got := filter_paths(all, changed)
+    assert_eq(len(got), 1)
+    assert_eq(got[0], "/repo/b.py")
+}
+
+test "gha_step_item_line needs four spaces and a dash" = {
+    assert_eq(gha_step_item_line("    - run: make"), true)
+    assert_eq(gha_step_item_line("      - uses: x"), true)
+    assert_eq(gha_step_item_line("      - "), true)
+    assert_eq(gha_step_item_line("   - run: make"), false)
+    assert_eq(gha_step_item_line("      -"), false)
+    assert_eq(gha_step_item_line("      -x"), false)
+    assert_eq(gha_step_item_line("    \t- x"), false)
+    assert_eq(gha_step_item_line("        "), false)
+    assert_eq(gha_step_item_line(""), false)
+}
+
+test "ngram_count counts overlapping windows" = {
+    assert_eq(ngram_count("a b a b a", "a b"), 2)
+    assert_eq(ngram_count("backdoor  trigger\nbackdoor trigger", "backdoor trigger"), 2)
+    assert_eq(ngram_count("x", ""), 0)
+    assert_eq(ngram_count("x", "x y"), 0)
+}
+
+test "mcp_remote_url_allowed vendor hosts" = {
+    assert_eq(mcp_remote_url_allowed("\"url\": \"https://mcp.linear.app/mcp\""), true)
+    assert_eq(mcp_remote_url_allowed("\"url\": \"https://MCP.Figma.com/mcp\""), true)
+    assert_eq(mcp_remote_url_allowed("\"url\": \"https://evil.example/mcp\""), false)
+}
+
+test "sarif_security_severity scores" = {
+    assert_eq(sarif_security_severity("CRITICAL"), "9.5")
+    assert_eq(sarif_security_severity("HIGH"), "8.0")
+    assert_eq(sarif_security_severity("MEDIUM"), "5.5")
+    assert_eq(sarif_security_severity("LOW"), "3.0")
+}

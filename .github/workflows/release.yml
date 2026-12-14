@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           rustc --version
-          cargo install crisp-lang --locked --version 1.11.1
+          cargo install crisp-lang --locked --version 1.14.0
       - name: Install aarch64 Linux linker
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: |
@@ -111,23 +111,15 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 12.1.0
+            ## 12.1.1
 
-            Five more checks in the `@v12` line: two for CI workflows and build files, three for GPU and model serving infrastructure. All five are experimental: they report findings but never fail the job, so `@v12` keeps the same pass or fail result after this update.
+            Maintenance patch with no change in findings. Lacan Scan is written in Crisp/Rust, and this release builds with Crisp 1.14.0 (up from 1.11.1).
 
-            AIS002 (CRITICAL, experimental), wider scope: a GitHub Actions `run:` script that interpolates text an outside user controls, such as the issue title (`github.event.issue.title` inside an expression), a pull request title, body or branch name, a comment or review body, or a commit message. A crafted title then runs as shell on the runner. Passing the value through `env:` and quoting the variable stays clean, as do numbers, SHAs, and `contains()` checks. The AI step form from 7.1.0 is unchanged. This release covers direct interpolation into `run:`; flow through `$GITHUB_ENV`, step outputs, and reusable workflows is tracked in #159.
+            More of the scanner now lives in Crisp. Fifteen string and list helpers that sat in the Rust shim (`lacan_shim`) now come from the Crisp 1.14 prelude (`std.string`, `std.vec`) or from a new Crisp module, `src/text.crp`: about 130 lines of Rust are gone. That includes the AIS006 vendor MCP endpoint allowlist (now a Crisp module constant), the AIS208 n-gram counter, the SARIF `security-severity` scores, the GitHub Actions step detector, and the changed-only path filter. The project also sets `cargo_name` in `crisp.toml`, so the Cargo package stays `lacan-scan` and the binary stays `lacan` without rewriting the emitted manifest.
 
-            AIS012 (MEDIUM, experimental): build-time execution entry points, next to AIS004. In `pyproject.toml`: an in-tree build backend (`backend-path`), Hatch custom build hooks, a Poetry build script, and `[tool.setuptools.cmdclass]`. In a Makefile: a file-scope `$(shell ...)` or `!=` that fetches from the network, which runs on every `make` call, even `make -n`.
+            Rule ids, severities, messages, line numbers, exit codes, and the CLI, JSON, SARIF, and JUnit reports are byte for byte the same as v12.1.0 on every fixture. Building from source now needs Crisp 1.14.0 or later (`cargo install crisp-lang --locked`).
 
-            AIS503 (MEDIUM, experimental): an inference server listens on all interfaces with no API key. It knows vLLM, llama.cpp server, text-generation-inference, Ollama, and Triton, in Dockerfiles, compose services, Kubernetes manifests, and shell launchers. A compose service that publishes one of these server images on all host interfaces with no key is reported too. Binding to `127.0.0.1` or setting the server's key option (`--api-key`, `VLLM_API_KEY`, `LLAMA_API_KEY`, `API_KEY`, Triton restricted APIs) stays clean. Ollama has no key option, so an exposed Ollama is always reported.
-
-            AIS505 (HIGH, experimental): a GPU image sets up the dynamic loader to load planted code, in the cases AIS501 does not cover: `LD_PRELOAD` inside a multi-variable `ENV`, a write to `/etc/ld.so.preload`, or `LD_LIBRARY_PATH` with an empty, relative, or world-writable entry (`/tmp`, `/var/tmp`, `/dev/shm`). Standard CUDA library paths stay clean.
-
-            AIS506 (HIGH, experimental): NVIDIA Container Toolkit pinned below 1.17.8 in package installs, `NVIDIA_CONTAINER_TOOLKIT_VERSION`, the toolkit container image, or GPU Operator values. The finding names the CVEs that apply: CVE-2025-23266 (1.17.7 and earlier, fixed in 1.17.8), CVE-2025-23359 (1.17.3 and earlier, fixed in 1.17.4), and CVE-2024-0132 (1.16.1 and earlier, fixed in 1.16.2).
-
-            Commented-out lines, Markdown and docs, test, fixture, and example folders stay clean. Pack names: `ci` for AIS012 and the AIS002 run form, `iac` for AIS503, AIS505, and AIS506. Skip one file with `lacan:skip=AIS503:reason`.
-
-            No outside pull requests landed since v12.0.0. Thanks to @Aadithya-kl and everyone who reports false positives; those reports set the precision bar for these checks.
+            Thanks to @Aadithya-kl and everyone who reports false positives. No outside pull requests landed since v12.1.0.
 
             ## GitHub Action
             ```yaml
@@ -142,7 +134,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.1.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.1.1"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:
@@ -176,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           rustc --version
-          cargo install crisp-lang --locked --version 1.11.1
+          cargo install crisp-lang --locked --version 1.14.0
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates_io_auth
       - name: Publish lacan-scan to crates.io

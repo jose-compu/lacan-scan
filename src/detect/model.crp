@@ -3,18 +3,19 @@
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
 use detect.inject { ais106 }
 use lacan_shim {
-    re_find_line, path_extension, str_to_lower, file_len, ngram_count,
-    safetensors_header_issue, safetensors_diff_issue, gguf_header_issue,
-    gguf_chat_templates, model_format_issue,
-    hf_unpinned_from_pretrained_lines, hf_trust_remote_code_lines
+    re_find_line, path_extension, file_len, safetensors_header_issue,
+    safetensors_diff_issue, gguf_header_issue, gguf_chat_templates,
+    model_format_issue, hf_unpinned_from_pretrained_lines,
+    hf_trust_remote_code_lines
 }
+use text { ngram_count }
 
-pub ais202(path, text) -> vec<Finding> = {
+pub ais202(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS202") {
         out
     } else {
-        ext := str_to_lower(path_extension(path))
+        ext := to_lower(path_extension(path))
         is_weight := ext == "safetensors" || ext == "gguf" || ext == "onnx" || ext == "pt" || ext == "bin" || ext == "pkl"
         if is_weight {
             is_lfs := re_find_line("(?i)^version https://git-lfs\\.github\\.com/spec", text) > 0
@@ -72,12 +73,12 @@ pub ais203(path, text) -> vec<Finding> = {
     }
 }
 
-pub ais204(path, text) -> vec<Finding> = {
+pub ais204(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS204") {
         out
     } else {
-        ext := str_to_lower(path_extension(path))
+        ext := to_lower(path_extension(path))
         is_train := ext == "json" || ext == "jsonl" || ext == "csv" || ext == "tsv"
         if is_train {
             line := re_find_line(
@@ -101,12 +102,12 @@ pub ais204(path, text) -> vec<Finding> = {
 }
 
 -- v6 L4: dataset-wide statistics (AIS208 poison trigger, experimental)
-pub ais208(path, text) -> vec<Finding> = {
+pub ais208(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS208") {
         out
     } else {
-        ext := str_to_lower(path_extension(path))
+        ext := to_lower(path_extension(path))
         is_dataset := ext == "json" || ext == "jsonl" || ext == "csv" || ext == "tsv"
         if is_dataset {
             size := file_len(path)
@@ -129,12 +130,12 @@ pub ais208(path, text) -> vec<Finding> = {
 }
 
 -- v6 L4: safety-stripping fine-tune sets (AIS209 experimental)
-pub ais209(path, text) -> vec<Finding> = {
+pub ais209(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS209") {
         out
     } else {
-        ext := str_to_lower(path_extension(path))
+        ext := to_lower(path_extension(path))
         is_dataset := ext == "json" || ext == "jsonl" || ext == "csv" || ext == "tsv"
         if is_dataset {
             size := file_len(path)

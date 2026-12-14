@@ -9,7 +9,6 @@ mod endpoint;
 mod approval;
 mod ci_takeover;
 mod gpu_infra;
-mod mcp;
 mod tool_poison;
 mod model_load;
 mod npm;
@@ -21,7 +20,6 @@ pub use endpoint::{endpoint_detail, endpoint_line};
 pub use approval::{approval_detail, approval_line};
 pub use ci_takeover::{ci_detail, ci_line};
 pub use gpu_infra::{infra_detail, infra_line};
-pub use mcp::mcp_remote_url_allowed;
 pub use tool_poison::{tool_conceal_line, tool_secret_read_line, tool_shadow_line};
 pub use flow::llm_sink_line;
 pub use inject_match::{control_token_line, instruction_override_line};
@@ -29,7 +27,7 @@ pub use model_load::{hf_trust_remote_code_lines, hf_unpinned_from_pretrained_lin
 pub use npm::npm_lifecycle_hook_line;
 pub use pipe_risk::{line_is_pipe_shell_risk, pipe_to_shell_risk_line};
 pub use prompt::prompt_sink_line;
-pub use sarif::{json_object_str, sarif_fingerprints, sarif_security_severity};
+pub use sarif::{json_object_str, sarif_fingerprints};
 pub use artifacts::{
     chat_template_issue, gguf_chat_templates, gguf_header_issue, model_format_issue,
     safetensors_diff_issue, safetensors_header_issue,
@@ -197,13 +195,6 @@ pub fn git_changed_files(root: &str, base: &str) -> Vec<String> {
     Vec::new()
 }
 
-pub fn filter_paths(all: &[String], changed: &[String]) -> Vec<String> {
-    all.iter()
-        .filter(|p| changed.contains(p))
-        .cloned()
-        .collect()
-}
-
 pub fn read_text(path: &str, max_bytes: i64) -> String {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return String::new();
@@ -262,26 +253,6 @@ pub fn path_dirname(path: &str) -> String {
 
 pub fn path_join(a: &str, b: &str) -> String {
     Path::new(a).join(b).to_string_lossy().into_owned()
-}
-
-pub fn str_contains(hay: &str, needle: &str) -> bool {
-    hay.contains(needle)
-}
-
-pub fn str_starts_with(s: &str, prefix: &str) -> bool {
-    s.starts_with(prefix)
-}
-
-pub fn str_ends_with(s: &str, suffix: &str) -> bool {
-    s.ends_with(suffix)
-}
-
-pub fn str_eq_ignore_case(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
-}
-
-pub fn str_to_lower(s: &str) -> String {
-    s.to_ascii_lowercase()
 }
 
 pub fn re_is_match(pattern: &str, text: &str) -> bool {
@@ -924,45 +895,6 @@ pub fn print_line(msg: &str) {
     println!("{msg}");
 }
 
-/// Split on commas; trim; drop empties.
-pub fn split_csv(s: &str) -> Vec<String> {
-    s.split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-/// Split on newlines (no trailing empty line from a final newline).
-pub fn split_lines(s: &str) -> Vec<String> {
-    s.lines().map(str::to_string).collect()
-}
-
-/// GHA workflow step list item: 4+ leading spaces then `- `.
-/// Kept in the shim because Crisp string literals cannot contain `{` (needed for `{4,}`).
-pub fn gha_step_item_line(line: &str) -> bool {
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && bytes[i] == b' ' {
-        i += 1;
-    }
-    i >= 4 && bytes[i..].starts_with(b"- ")
-}
-
-pub fn vec_contains(xs: &[String], item: &str) -> bool {
-    xs.iter().any(|x| x == item)
-}
-
-pub fn str_vec_push(xs: &[String], item: &str) -> Vec<String> {
-    let mut out = xs.to_vec();
-    out.push(item.to_string());
-    out
-}
-
-pub fn join_lines(xs: &[String]) -> String {
-    xs.join("\n")
-}
-
 // --- Crisp 1.11 json helpers (params are &Value; Crisp emits shared refs) ---
 
 pub fn json_empty_array() -> serde_json::Value {
@@ -1225,23 +1157,6 @@ pub fn config_ignores(text: &str, rule_id: &str, path: &str) -> bool {
     false
 }
 
-// v6 L4: n-gram stats helpers for dataset poison detection (AIS208)
-/// Count occurrences of a simple n-gram (space-split) in text.
-pub fn ngram_count(text: &str, ngram: &str) -> i64 {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let target: Vec<&str> = ngram.split_whitespace().collect();
-    if target.is_empty() || words.len() < target.len() {
-        return 0;
-    }
-    let mut count = 0i64;
-    for window in words.windows(target.len()) {
-        if window == target.as_slice() {
-            count += 1;
-        }
-    }
-    count
-}
-
 #[cfg(test)]
 mod tests {
     // lacan:skip=AIS008:trusted installer examples in pipe_line_trusted tests
@@ -1487,14 +1402,6 @@ mod tests {
         ));
         assert!(!pipe_line_doc_installer("curl http://astral.sh/uv/install.sh | sh"));
         assert!(!pipe_line_doc_installer("curl | sh"));
-    }
-
-    #[test]
-    fn filter_paths_keeps_intersection() {
-        let all = vec!["/repo/a.py".into(), "/repo/b.py".into()];
-        let changed = vec!["/repo/b.py".into()];
-        let got = filter_paths(&all, &changed);
-        assert_eq!(got, vec!["/repo/b.py".to_string()]);
     }
 
     #[test]
