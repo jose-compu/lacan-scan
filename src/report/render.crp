@@ -2,13 +2,13 @@
 
 use finding { Severity, make_finding, severity_name, singleton_finding }
 use lacan_shim {
-    render_text_report, render_junit_report,
-    json_empty_array, json_push, json_pretty, json_string, json_set,
-    json_object_str, sarif_fingerprints, sarif_security_severity, write_file,
-    vec_contains, str_vec_push, str_contains
+    render_text_report, render_junit_report, json_empty_array, json_push,
+    json_pretty, json_string, json_set, json_object_str, sarif_fingerprints,
+    write_file
 }
+use text { str_vec_push, sarif_security_severity }
 
-report_mentions(hay, needle) = str_contains(hay, needle)
+report_mentions(hay: str, needle: str) = contains(hay, needle)
 
 type Columns = {
     ids: vec<str>
@@ -182,7 +182,7 @@ pub render_sarif(findings, version) = {
     i mut:= 0
     while i < len(findings) {
         f := findings[i]
-        if !vec_contains(seen, f.id) {
+        if !(f.id in seen) {
             seen = str_vec_push(seen, f.id)
             rules = json_push(rules, rule_json(f))
         }

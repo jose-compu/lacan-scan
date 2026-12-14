@@ -20,10 +20,10 @@ use report.render {
 }
 use config { resolve_config_text, union_strs, filter_ignored }
 use lacan_shim {
-    cli_args, process_exit, read_text, print_line, eprint_line,
-    write_file, split_csv, vec_contains, str_starts_with, str_vec_push, str_contains,
-    git_changed_files, git_is_repo, tool_version, filter_paths, config_skip_rules
+    cli_args, process_exit, read_text, print_line, eprint_line, write_file,
+    git_changed_files, git_is_repo, tool_version, config_skip_rules
 }
+use text { split_csv, str_vec_push, filter_paths }
 
 type ScanOpts = {
     path: str
@@ -78,7 +78,7 @@ print_help() = {
     print_line("  flag      --skip-rules AIS008,AIS102")
 }
 
-parse_args(argv) = {
+parse_args(argv: vec<str>) = {
     path mut:= "."
     fail_on mut:= Severity.High
     outputs mut:= default_outputs()
@@ -151,11 +151,11 @@ parse_args(argv) = {
             soft_fail = true
         } else if a == "--changed-only" {
             changed_only = true
-            if i + 1 < n && !str_starts_with(argv[i + 1], "-") {
+            if i + 1 < n && !starts_with(argv[i + 1], "-") {
                 i = i + 1
                 changed_base = argv[i]
             }
-        } else if str_starts_with(a, "-") {
+        } else if starts_with(a, "-") {
             eprint_line("unknown flag: " ++ a)
             want_help = true
         } else {
@@ -185,13 +185,13 @@ parse_args(argv) = {
     }
 }
 
-rule_enabled_with(opts, skip, id, pack) = {
-    if vec_contains(skip, id) {
+rule_enabled_with(opts, skip: vec<str>, id: str, pack: str) = {
+    if id in skip {
         false
     } else if len(opts.rules) == 0 {
         true
     } else {
-        vec_contains(opts.rules, id) || vec_contains(opts.rules, pack)
+        has_item(opts.rules, id) || has_item(opts.rules, pack)
     }
 }
 
@@ -306,7 +306,7 @@ empty_scan_warning(opts) = if opts.changed_only {
     "lacan: no files scanned under " ++ opts.path ++ " (check the path)"
 }
 
-has_fmt(outputs, name) = vec_contains(outputs, name)
+has_item(xs: vec<str>, item: str) = item in xs
 
 emit_reports(result, opts) = {
     findings := result.findings
@@ -322,7 +322,7 @@ emit_reports(result, opts) = {
             if !ok {
                 eprint_line("failed to write " ++ opts.json_file)
             }
-            if !has_fmt(opts.outputs, "cli") {
+            if !has_item(opts.outputs, "cli") {
                 print_line(body)
             }
         } else if fmt == "sarif" {
@@ -416,7 +416,7 @@ test "parse_args defaults" = {
     assert_eq(opts.path, ".")
     assert_eq(severity_name(opts.fail_on), "HIGH")
     assert_eq(opts.soft_fail, false)
-    assert_eq(has_fmt(opts.outputs, "cli"), true)
+    assert_eq(has_item(opts.outputs, "cli"), true)
 }
 
 test "parse_args path and fail-on" = {
@@ -434,9 +434,9 @@ test "parse_args soft-fail and version" = {
 
 test "parse_args output list" = {
     opts := parse_args(argv4("scan", ".", "--output", "json,sarif"))
-    assert_eq(has_fmt(opts.outputs, "json"), true)
-    assert_eq(has_fmt(opts.outputs, "sarif"), true)
-    assert_eq(has_fmt(opts.outputs, "cli"), false)
+    assert_eq(has_item(opts.outputs, "json"), true)
+    assert_eq(has_item(opts.outputs, "sarif"), true)
+    assert_eq(has_item(opts.outputs, "cli"), false)
 }
 
 test "rule_enabled default allows all" = {
@@ -627,7 +627,7 @@ test "e2e pack filter skips agent on dockerfile" = {
     assert_eq(finding_ids_contain(findings, "AIS501"), false)
 }
 
-body_has(hay, needle) = str_contains(hay, needle)
+body_has(hay: str, needle: str) = contains(hay, needle)
 
 test "e2e json report mentions rule" = {
     opts := default_scan_opts(fixture("fixtures/AIS008/fail"))

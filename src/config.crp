@@ -1,12 +1,10 @@
 -- Load .lacan.toml suppressions (skip-rules and path ignores).
 
 use finding { Finding, make_finding }
-use lacan_shim {
-    read_text, config_skip_rules, config_ignores, vec_contains
-}
+use lacan_shim { read_text, config_skip_rules, config_ignores }
 
 -- path_is_file / path_join / path_parent come from the Crisp 1.11 prelude (std.path).
--- Crisp 1.11.1 (#173) lets an explicit `use` shadow the prelude; we still prefer prelude here.
+-- Crisp 1.11.1+ (#173) lets an explicit `use` shadow the prelude; we still prefer prelude here.
 
 pub scan_config_dir(path) = {
     if path_is_file(path) {
@@ -39,12 +37,12 @@ pub resolve_config_text(path, config_path, no_config) = {
     }
 }
 
-pub union_strs(a, b) -> vec<str> = {
+pub union_strs(a: vec<str>, b: vec<str>) -> vec<str> = {
     out := new()
     i mut:= 0
     while i < len(a) {
         item := a[i]
-        if !vec_contains(out, item) {
+        if !(item in out) {
             push(out, "{item}")
         }
         i = i + 1
@@ -52,7 +50,7 @@ pub union_strs(a, b) -> vec<str> = {
     j mut:= 0
     while j < len(b) {
         item := b[j]
-        if !vec_contains(out, item) {
+        if !(item in out) {
             push(out, "{item}")
         }
         j = j + 1

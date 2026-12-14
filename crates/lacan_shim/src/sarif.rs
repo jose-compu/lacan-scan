@@ -84,17 +84,6 @@ pub fn sarif_fingerprints(ids: &[String], files: &[String], lines: &[i64]) -> Ve
     out
 }
 
-/// SARIF `security-severity` score GitHub uses to sort alerts.
-pub fn sarif_security_severity(severity: &str) -> String {
-    match severity {
-        "CRITICAL" => "9.5",
-        "HIGH" => "8.0",
-        "MEDIUM" => "5.5",
-        _ => "3.0",
-    }
-    .to_string()
-}
-
 /// `{ key: val }` for a key that is not a Crisp identifier (`lacanFingerprint/v1`).
 pub fn json_object_str(key: &str, val: &str) -> serde_json::Value {
     let mut map = serde_json::Map::new();
@@ -184,14 +173,6 @@ mod tests {
         );
         assert_eq!(fps.len(), 2);
         assert_ne!(fps[0], fps[1]);
-    }
-
-    #[test]
-    fn security_severity_scores() {
-        assert_eq!(sarif_security_severity("CRITICAL"), "9.5");
-        assert_eq!(sarif_security_severity("HIGH"), "8.0");
-        assert_eq!(sarif_security_severity("MEDIUM"), "5.5");
-        assert_eq!(sarif_security_severity("LOW"), "3.0");
     }
 
     #[test]

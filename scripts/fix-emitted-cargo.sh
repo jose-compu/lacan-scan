@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # After `crisp emit`, rewrite target/rust/Cargo.toml:
-# - keep crates.io package name lacan-scan (from crisp.toml)
-# - force [[bin]] name = lacan (CLI on PATH)
+# - package name lacan-scan and [[bin]] name lacan already come from crisp.toml
+#   (name = "lacan", cargo_name = "lacan-scan", Crisp 1.12+)
 # - optional publish metadata + versioned lacan_shim dep
 set -euo pipefail
 
@@ -41,14 +41,6 @@ path = pathlib.Path(sys.argv[1])
 version = sys.argv[2]
 for_publish = sys.argv[3] == "1"
 text = path.read_text()
-
-# Force CLI binary name to lacan (package remains lacan-scan).
-text = re.sub(
-    r'(\[\[bin\]\]\s*\nname = ")[^"]+(")',
-    r'\1lacan\2',
-    text,
-    count=1,
-)
 
 meta = f'''description = "Static AI-safety scanner for Git repositories (CLI: lacan)"
 license = "Apache-2.0"

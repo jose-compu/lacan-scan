@@ -5,7 +5,7 @@
 -- (AIS505), NVIDIA Container Toolkit below 1.17.8 (AIS506).
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { re_find_line, str_contains, path_extension, str_to_lower, infra_line, infra_detail, read_text }
+use lacan_shim { re_find_line, path_extension, infra_line, infra_detail, read_text }
 
 pub ais501(path, text) -> vec<Finding> = {
     out := new()
@@ -28,12 +28,12 @@ pub ais501(path, text) -> vec<Finding> = {
     }
 }
 
-pub ais502(path, text) -> vec<Finding> = {
+pub ais502(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS502") {
         out
     } else {
-        has_gpu := str_contains(text, "nvidia.com/gpu")
+        has_gpu := contains(text, "nvidia.com/gpu")
         if has_gpu {
             line_ld := re_find_line("(?i)LD_PRELOAD", text)
             if line_ld > 0 {
@@ -64,12 +64,12 @@ pub ais502(path, text) -> vec<Finding> = {
     }
 }
 
-pub ais504(path, text) -> vec<Finding> = {
+pub ais504(path: str, text: str) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS504") {
         out
     } else {
-        ext := str_to_lower(path_extension(path))
+        ext := to_lower(path_extension(path))
         if ext == "tf" || ext == "tofu" {
             line_pub := re_find_line("(?i)(public-read|block_public_acls\\s*=\\s*false)", text)
             if line_pub > 0 {

@@ -120,15 +120,15 @@ jobs:
             ~/.cargo/git/db/
             target/
             crates/lacan_shim/target/
-          key: ${{ runner.os }}-cargo-v2-crisp-1.11.1-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-cargo-v2-crisp-1.14.0-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-v2-crisp-1.11.1-rust-1.90.0-
+            ${{ runner.os }}-cargo-v2-crisp-1.14.0-rust-1.90.0-
 
-      - name: Install Crisp 1.11.1
+      - name: Install Crisp 1.14.0
         run: |
           set -euo pipefail
           if ! command -v crisp >/dev/null 2>&1 || ! crisp --version | grep -q '1\.11\.1'; then
-            cargo install crisp-lang --locked --version 1.11.1 --force
+            cargo install crisp-lang --locked --version 1.14.0 --force
           fi
           crisp --version
 
@@ -169,7 +169,7 @@ jobs:
           echo "rustc warning lines: ${warn_count}"
           test "$warn_count" -eq 0
           test -x target/rust/target/debug/lacan
-          ./target/rust/target/debug/lacan --version | grep -F 'lacan 12.1.0'
+          ./target/rust/target/debug/lacan --version | grep -F 'lacan 12.1.1'
           grep -F 'name = "lacan-scan"' target/rust/Cargo.toml
           grep -A1 '\[\[bin\]\]' target/rust/Cargo.toml | grep -F 'name = "lacan"'
 
@@ -202,7 +202,7 @@ jobs:
             ~/.cargo/git/db/
             target/
             crates/lacan_shim/target/
-          key: ${{ runner.os }}-cargo-v2-crisp-1.11.1-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-cargo-v2-crisp-1.14.0-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
 
   # The only check to require in branch protection. Skipped jobs count as a pass.
   ci-ok:

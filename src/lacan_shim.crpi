@@ -12,15 +12,9 @@ extern rust lacan_shim {
     path_matches_spec(path: str, spec: str) -> bool
     config_skip_rules(text: str) -> vec<str>
     config_ignores(text: str, rule_id: str, path: str) -> bool
-    str_contains(hay: str, needle: str) -> bool
-    str_starts_with(s: str, prefix: str) -> bool
-    str_ends_with(s: str, suffix: str) -> bool
-    str_eq_ignore_case(a: str, b: str) -> bool
-    str_to_lower(s: str) -> str
     re_is_match(pattern: str, text: str) -> bool
     re_find_line(pattern: str, text: str) -> int
     line_is_hidden_markup(text: str, line: int) -> bool
-    ngram_count(text: str, ngram: str) -> int
     find_invisible_line(text: str) -> int
     find_invisible_line_in(path: str, text: str) -> int
     pipe_line_trusted(line: str) -> bool
@@ -32,12 +26,6 @@ extern rust lacan_shim {
     write_file(path: str, contents: str) -> bool
     eprint_line(msg: str)
     print_line(msg: str)
-    split_csv(s: str) -> vec<str>
-    split_lines(s: str) -> vec<str>
-    gha_step_item_line(line: str) -> bool
-    vec_contains(xs: vec<str>, item: str) -> bool
-    str_vec_push(xs: vec<str>, item: str) -> vec<str>
-    join_lines(xs: vec<str>) -> str
     json_empty_array() -> json
     json_push(arr: json, item: json) -> json
     json_len(v: json) -> int
@@ -46,12 +34,10 @@ extern rust lacan_shim {
     json_set(obj: json, key: str, val: json) -> json
     json_object_str(key: str, val: str) -> json
     sarif_fingerprints(ids: vec<str>, files: vec<str>, lines: vec<int>) -> vec<str>
-    sarif_security_severity(severity: str) -> str
     render_junit_report(ids: vec<str>, severities: vec<str>, files: vec<str>, messages: vec<str>) -> str
     render_text_report(ids: vec<str>, severities: vec<str>, topics: vec<str>, atlases: vec<str>, files: vec<str>, lines: vec<int>, messages: vec<str>) -> str
     git_changed_files(root: str, base: str) -> vec<str>
     git_is_repo(root: str) -> bool
-    filter_paths(all: vec<str>, changed: vec<str>) -> vec<str>
     safetensors_header_issue(path: str) -> str
     safetensors_diff_issue(path: str, base_ref: str) -> str
     gguf_header_issue(path: str) -> str
@@ -67,7 +53,6 @@ extern rust lacan_shim {
     control_token_line(path: str, text: str) -> int
     pipe_to_shell_risk_line(path: str, text: str) -> int
     line_is_pipe_shell_risk(path: str, text: str, line: int) -> bool
-    mcp_remote_url_allowed(chunk: str) -> bool
     agent_permission_line(path: str, text: str) -> int
     agent_permission_entry(path: str, text: str) -> str
     endpoint_line(rule: str, path: str, text: str) -> int
