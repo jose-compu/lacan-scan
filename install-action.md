@@ -4,7 +4,7 @@ Use this playbook when adding Lacan Scan to a repository. Coding agents should f
 
 ## Goal
 
-Gate pull requests and pushes to `main` with the composite Action `jose-compu/lacan-scan@v11`, upload SARIF to GitHub code scanning, and keep experimental rules from failing the job.
+Gate pull requests and pushes to `main` with the composite Action `jose-compu/lacan-scan@v12`, upload SARIF to GitHub code scanning, and keep experimental rules from failing the job.
 
 ## Prerequisites
 
@@ -42,13 +42,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: jose-compu/lacan-scan@v11
+      - uses: jose-compu/lacan-scan@v12
         with:
           path: .
           fail-on: HIGH
           output: sarif,cli
           sarif-file: lacan.sarif
-          version: "11"
+          version: "12"
           changed-only: ${{ github.event_name == 'pull_request' }}
           changed-base: ${{ github.event.pull_request.base.sha }}
       - uses: github/codeql-action/upload-sarif@v4
@@ -63,7 +63,7 @@ jobs:
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `path` | `.` | Directory or file to scan |
-| `version` | `11` | Release binary without leading `v`. Use `11` for the current major or `11.0.0` to pin |
+| `version` | `12` | Release binary without leading `v`. Use `12` for the current major or `12.0.0` to pin |
 | `fail-on` | `HIGH` | Minimum severity that fails the job (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`) |
 | `output` | `sarif` | Comma-separated: `cli`, `json`, `sarif`, `junit` |
 | `sarif-file` | `lacan.sarif` | SARIF path when `sarif` is in `output` |
@@ -72,7 +72,7 @@ jobs:
 | `skip-rules` | empty | Comma-separated rule ids, merged with `.lacan.toml` |
 | `config` | empty | Path to `.lacan.toml` (auto-detected under `path` if omitted) |
 
-Action ref: `jose-compu/lacan-scan@v11`  
+Action ref: `jose-compu/lacan-scan@v12`  
 CI Marketplace: https://github.com/marketplace/actions/lacan-scan  
 Source: https://github.com/jose-compu/lacan-scan/blob/main/action.yml
 
