@@ -63,7 +63,7 @@ jobs:
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `path` | `.` | Directory or file to scan |
-| `version` | `12` | Release binary without leading `v`. Use `12` for the current major or `12.0.0` to pin |
+| `version` | `12` | Release binary without leading `v`. Use `12` for the current major or `12.1.0` to pin |
 | `fail-on` | `HIGH` | Minimum severity that fails the job (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`) |
 | `output` | `sarif` | Comma-separated: `cli`, `json`, `sarif`, `junit` |
 | `sarif-file` | `lacan.sarif` | SARIF path when `sarif` is in `output` |

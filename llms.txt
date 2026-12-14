@@ -2,7 +2,7 @@
 
 > Static AI-safety scanner for Git repositories. CLI binary `lacan`, Cargo package `lacan-scan`, GitHub Action `jose-compu/lacan-scan@v12`. Emits SARIF for GitHub code scanning.
 
-Current release: v12.0.0 (floating Action tag @v12, binary version input "12" or "12.0.0"). New in v12.0.0 (CI takeover): AIS010 (HIGH) workflows and scripts that approve pull requests, edit branch protection or rulesets, or rewrite CODEOWNERS; AIS011 (HIGH) CI jobs that register a self-hosted runner that outlives the job; AIS013 (MEDIUM, experimental) security steps marked continue-on-error or followed by || true in GitHub Actions workflows. Pack: ci. v11.0.0 added AIS1001-AIS1003 (agent approval and sandbox bypass, pack: approval). v10.0.0 added AIS901-AIS903 (model API endpoint hijacking, pack: endpoint). v9.1.0 added experimental AIS007 (agent permission wildcards) and v9.0.0 added AIS801-AIS803 (poisoned tool definitions, pack: tooldef).
+Current release: v12.1.0 (floating Action tag @v12, binary version input "12" or "12.1.0"). New in v12.1.0 (all experimental, never fail the job): AIS002 (CRITICAL) untrusted event text written straight into a run: script; AIS012 (MEDIUM) build-time execution entry points in pyproject.toml and Makefiles (pack: ci); AIS503 (MEDIUM) inference servers on all interfaces with no API key; AIS505 (HIGH) GPU image loader hijack; AIS506 (HIGH) NVIDIA Container Toolkit below 1.17.8 (pack: iac). v12.0.0 added (CI takeover): AIS010 (HIGH) workflows and scripts that approve pull requests, edit branch protection or rulesets, or rewrite CODEOWNERS; AIS011 (HIGH) CI jobs that register a self-hosted runner that outlives the job; AIS013 (MEDIUM, experimental) security steps marked continue-on-error or followed by || true in GitHub Actions workflows. Pack: ci. v11.0.0 added AIS1001-AIS1003 (agent approval and sandbox bypass, pack: approval). v10.0.0 added AIS901-AIS903 (model API endpoint hijacking, pack: endpoint). v9.1.0 added experimental AIS007 (agent permission wildcards) and v9.0.0 added AIS801-AIS803 (poisoned tool definitions, pack: tooldef).
 License: Apache-2.0
 Site: https://jose-compu.github.io/lacan-scan/
 Repository: https://github.com/jose-compu/lacan-scan
@@ -25,7 +25,7 @@ Do this when the user asks to add Lacan Scan, lacan-scan, or an AI-safety CI gat
 
 Pin rules:
 - Action ref: jose-compu/lacan-scan@v12 (tracks v12.*)
-- Binary input version: "12" (floating major) or "12.0.0" (fixed)
+- Binary input version: "12" (floating major) or "12.1.0" (fixed)
 - For pull_request changed-only scans, checkout with fetch-depth: 0
 
 Do not invent other Action names. The package on crates.io is lacan-scan; the CLI binary is lacan.
