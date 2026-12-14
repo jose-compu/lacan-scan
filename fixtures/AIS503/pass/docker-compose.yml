@@ -1,0 +1,11 @@
+services:
+  ollama:
+    image: ollama/ollama:0.5.4
+    ports:
+      - "127.0.0.1:11434:11434"
+  vllm:
+    image: vllm/vllm-openai:v0.6.4
+    environment:
+      - VLLM_API_KEY=${VLLM_API_KEY}
+    ports:
+      - "8000:8000"

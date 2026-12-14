@@ -1,0 +1,14 @@
+name: triage
+on:
+  issues:
+    types: [opened]
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log the title
+        env:
+          TITLE: ${{ github.event.issue.title }}
+        run: |
+          echo "New issue #${{ github.event.issue.number }}"
+          printf '%s\n' "$TITLE" >> triage.log

@@ -14,7 +14,7 @@ use detect.ci { scan_ci }
 use detect.inject { scan_inject }
 use detect.model { scan_model, ais211 }
 use detect.llmio { scan_llmio }
-use detect.iac { scan_iac }
+use detect.iac { scan_iac, scan_infra }
 use report.render {
     render_text, render_json, render_json_with_stats, render_sarif, render_junit, render_scan_summary
 }
@@ -252,6 +252,7 @@ run_detectors(path, text, class, opts, skip) -> vec<Finding> = {
     if is_iac_class(class) {
         acc = concat_findings(acc, take_enabled(scan_iac(path, text), opts, skip, "iac"))
     }
+    acc = concat_findings(acc, take_enabled(scan_infra(path, text), opts, skip, "iac"))
     acc
 }
 

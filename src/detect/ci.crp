@@ -5,20 +5,28 @@
 -- rewrite CODEOWNERS (AIS010), CI jobs that register a self-hosted runner
 -- that outlives the job (AIS011), and security steps that can never fail the
 -- build (AIS013, experimental; reads the workflow's jobs and steps).
+--
+-- v12.1 (experimental): build-time execution entry points in pyproject.toml
+-- and Makefiles (AIS012), and untrusted event text interpolated into a run:
+-- script (AIS002 run form; the AI-step form stays in detect/agent).
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
 use lacan_shim { read_text, ci_line, ci_detail }
 
-one_finding(id, severity, path, text, message) -> vec<Finding> = {
+rule_finding(id, severity, topic, atlas, path, text, message) -> vec<Finding> = {
     out := new()
     if !has_skip(text, id) {
         line := ci_line(id, path, text)
         if line > 0 {
-            push(out, make_finding(id, severity, "12.0", "AML.T0010.001", path, line,
+            push(out, make_finding(id, severity, topic, atlas, path, line,
                 message ++ ": " ++ ci_detail(id, path, text)))
         }
     }
     out
+}
+
+one_finding(id, severity, path, text, message) -> vec<Finding> = {
+    rule_finding(id, severity, "12.0", "AML.T0010.001", path, text, message)
 }
 
 pub ais010(path, text) -> vec<Finding> = {
@@ -36,8 +44,20 @@ pub ais013(path, text) -> vec<Finding> = {
         "Security check in CI can never fail the build (experimental)")
 }
 
+pub ais012(path, text) -> vec<Finding> = {
+    rule_finding("AIS012", Severity.Medium, "12.1", "AML.T0010.001", path, text,
+        "Build-time execution entry point (experimental)")
+}
+
+-- Same rule id and metadata as the AI-step form in detect/agent.
+pub ais002_run(path, text) -> vec<Finding> = {
+    rule_finding("AIS002", Severity.Critical, "2.1", "AML.T0010.000", path, text,
+        "Untrusted CI input is interpolated into a run: script (experimental)")
+}
+
 pub scan_ci(path, text) -> vec<Finding> = {
-    concat_findings(concat_findings(ais010(path, text), ais011(path, text)), ais013(path, text))
+    acc := concat_findings(concat_findings(ais010(path, text), ais011(path, text)), ais013(path, text))
+    concat_findings(concat_findings(acc, ais012(path, text)), ais002_run(path, text))
 }
 
 test "ais010 fail workflow approve" = {
@@ -103,4 +123,43 @@ test "ais013 pass gated checks" = {
 test "ais013 only workflows" = {
     text := read_text("../../fixtures/AIS013/fail/.github/workflows/security.yml", 100000)
     assert_eq(len(ais013("deploy/security.yml", text)), 0)
+}
+
+test "ais012 fail pyproject backend path" = {
+    text := read_text("../../fixtures/AIS012/fail/pyproject.toml", 100000)
+    fs := ais012("pyproject.toml", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS012")
+    assert_eq(fs[0].line, 4)
+}
+
+test "ais012 fail makefile parse-time fetch" = {
+    text := read_text("../../fixtures/AIS012/fail/Makefile", 100000)
+    fs := ais012("Makefile", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].line, 2)
+}
+
+test "ais012 pass plain pyproject and makefile" = {
+    py := read_text("../../fixtures/AIS012/pass/pyproject.toml", 100000)
+    mk := read_text("../../fixtures/AIS012/pass/Makefile", 100000)
+    assert_eq(len(scan_ci("pyproject.toml", py)), 0)
+    assert_eq(len(scan_ci("Makefile", mk)), 0)
+}
+
+test "ais012 respects skip" = {
+    assert_eq(len(ais012("pyproject.toml", "# lacan:skip=AIS012:in-tree backend reviewed\n[build-system]\nbackend-path = [\".\"]\n")), 0)
+}
+
+test "ais002 run form fail" = {
+    text := read_text("../../fixtures/AIS002/fail/.github/workflows/issue-title.yml", 100000)
+    fs := ais002_run(".github/workflows/issue-title.yml", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS002")
+    assert_eq(fs[0].line, 12)
+}
+
+test "ais002 run form pass env indirection" = {
+    text := read_text("../../fixtures/AIS002/pass/.github/workflows/issue-title-env.yml", 100000)
+    assert_eq(len(scan_ci(".github/workflows/issue-title-env.yml", text)), 0)
 }

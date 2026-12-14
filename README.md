@@ -12,7 +12,7 @@
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-crisp%20%2B%20e2e-2E4A3F?logo=githubactions&logoColor=F6EAD7" alt="Tests: Crisp + e2e" /></a>
   <a href="https://crisp-lang.org/"><img src="https://img.shields.io/badge/Crisp-1.11.1-C9A96A?labelColor=2E4A3F" alt="Crisp 1.11.1" /></a>
-  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-12.0.0-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 12.0.0" /></a>
+  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-12.1.0-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 12.1.0" /></a>
   <a href="https://crates.io/crates/lacan-scan"><img src="https://img.shields.io/crates/v/lacan-scan?label=crates.io&color=2E4A3F" alt="crates.io lacan-scan" /></a>
   <a href="https://github.com/marketplace/actions/lacan-scan"><img src="https://img.shields.io/badge/Marketplace-lacan--scan-2E4A3F?labelColor=C9A96A" alt="GitHub Marketplace" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/blob/main/action.yml"><img src="https://img.shields.io/badge/Action-lacan--scan%40v12-2088FF?logo=githubactions&logoColor=white" alt="GitHub Action @v12" /></a>
@@ -234,6 +234,24 @@ CLI `--skip-rules` is **merged with** config `skip-rules` (both apply). Inline c
 ## Detectors
 
 All v1 and v2 rules remain enabled by default. See prior release notes for rule tables (AIS001–AIS504).
+
+### v12.1.0
+
+Five more checks in the `@v12` line: two for CI workflows and build files, three for GPU and model serving infrastructure. All five are experimental: they report findings but never fail the job, so `@v12` keeps the same pass or fail result after this update.
+
+**AIS002** (CRITICAL, experimental), wider scope: a GitHub Actions `run:` script that interpolates text an outside user controls, such as `${{ github.event.issue.title }}`, a pull request title, body or branch name, a comment or review body, or a commit message. A crafted title then runs as shell on the runner. Passing the value through `env:` and quoting the variable stays clean, as do numbers, SHAs, and `contains()` checks. The AI step form from 7.1.0 is unchanged. This release covers direct interpolation into `run:`; flow through `$GITHUB_ENV`, step outputs, and reusable workflows is tracked in #159.
+
+**AIS012** (MEDIUM, experimental): build-time execution entry points, next to AIS004. In `pyproject.toml`: an in-tree build backend (`backend-path`), Hatch custom build hooks, a Poetry build script, and `[tool.setuptools.cmdclass]`. In a Makefile: a file-scope `$(shell ...)` or `!=` that fetches from the network, which runs on every `make` call, even `make -n`.
+
+**AIS503** (MEDIUM, experimental): an inference server listens on all interfaces with no API key. It knows vLLM, llama.cpp server, text-generation-inference, Ollama, and Triton, in Dockerfiles, compose services, Kubernetes manifests, and shell launchers. A compose service that publishes one of these server images on all host interfaces with no key is reported too. Binding to `127.0.0.1` or setting the server's key option (`--api-key`, `VLLM_API_KEY`, `LLAMA_API_KEY`, `API_KEY`, Triton restricted APIs) stays clean. Ollama has no key option, so an exposed Ollama is always reported.
+
+**AIS505** (HIGH, experimental): a GPU image sets up the dynamic loader to load planted code, in the cases AIS501 does not cover: `LD_PRELOAD` inside a multi-variable `ENV`, a write to `/etc/ld.so.preload`, or `LD_LIBRARY_PATH` with an empty, relative, or world-writable entry (`/tmp`, `/var/tmp`, `/dev/shm`). Standard CUDA library paths stay clean.
+
+**AIS506** (HIGH, experimental): NVIDIA Container Toolkit pinned below 1.17.8 in package installs, `NVIDIA_CONTAINER_TOOLKIT_VERSION`, the toolkit container image, or GPU Operator values. The finding names the CVEs that apply: CVE-2025-23266 (1.17.7 and earlier, fixed in 1.17.8), CVE-2025-23359 (1.17.3 and earlier, fixed in 1.17.4), and CVE-2024-0132 (1.16.1 and earlier, fixed in 1.16.2).
+
+Commented-out lines, Markdown and docs, test, fixture, and example folders stay clean. Pack names: `ci` for AIS012 and the AIS002 run form, `iac` for AIS503, AIS505, and AIS506. Skip one file with `lacan:skip=AIS503:reason`.
+
+No outside pull requests landed since v12.0.0. Thanks to @Aadithya-kl and everyone who reports false positives; those reports set the precision bar for these checks.
 
 ### v12.0.0
 
@@ -684,7 +702,7 @@ Release process for maintainers: see `~/AGENTS.md` (*Lacan Scan release playbook
 | **v9** | AIS801 and AIS802 poisoned tool-definition checks (HIGH, blocking); experimental AIS803 tool shadowing; 9.1.0 experimental AIS007 agent permission wildcards. Action `@v9` |
 | **v10** | AIS901 and AIS902 model API endpoint hijacking checks (HIGH, blocking); experimental AIS903 base URLs in auto-loaded env files. Action `@v10` |
 | **v11** | AIS1001 and AIS1002 agent approval and sandbox bypass checks (HIGH, blocking); experimental AIS1003 agent launches with safety switches off. Action `@v11` |
-| **v12** | AIS010 and AIS011 CI takeover checks (HIGH, blocking); experimental AIS013 weakened CI security checks. Action `@v12` |
+| **v12** | AIS010 and AIS011 CI takeover checks (HIGH, blocking); experimental AIS013 weakened CI security checks; 12.1.0 experimental AIS012 build-time entry points, AIS002 run-script injection, AIS503 exposed inference servers, AIS505 GPU image loader hijack, AIS506 vulnerable NVIDIA Container Toolkit. Action `@v12` |
 | **v7** | AIS301 flow; 7.1.0 AIS002 experimental; 7.2.0 AIS104 experimental; 7.2.1 fixture patch; 7.2.2 precision baseline; 7.2.3 AIS102 patch; 7.3.0 experimental AIS003; 7.4.0 experimental AIS004; 7.5.0 experimental AIS009; 7.6.0 experimental AIS006; 7.6.1 AIS008 and AIS101 precision; 7.6.2 AIS101 UTF-8 BOM; 7.6.3 AIS008 doc installers; 7.6.4 AIS008 loopback probe; 7.6.5 AIS101 Jupyter widget placeholder; 7.6.6 AIS008 escaped regex pipe; 7.6.7 AIS008 loopback exec probe. Action `@v7` |
 
 Tag `v12.0.0` (semver) or any `v12.*.*` tag triggers `.github/workflows/release.yml`, uploads platform tarballs, publishes the GitHub Release, and moves floating tag `v12` → that commit.

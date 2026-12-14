@@ -8,6 +8,10 @@
 //! continue-on-error or followed by "|| true" can never fail the build
 //! (AIS013, experimental). AIS013 reads the workflow structure (jobs and
 //! steps), not raw text.
+//!
+//! v12.1: AIS012 (experimental) lists build-time execution entry points in
+//! pyproject.toml and Makefiles; AIS002 (experimental) also reports untrusted
+//! event text interpolated into a run: script (script injection).
 
 use regex::Regex;
 use std::sync::LazyLock;
@@ -610,6 +614,183 @@ fn weakened_hits(text: &str) -> Vec<(usize, String)> {
     out
 }
 
+// ---------------------------------------------------------------- AIS002 (run form)
+
+/// One ${{ ... }} expression.
+static EXPR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{\{([^}]*)\}\}").unwrap());
+
+/// Event fields an outside user can set to any text (title, body, branch
+/// name, commit message, author). List from GitHub's security hardening
+/// guide for script injection.
+static UNTRUSTED_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?ix)
+        \bgithub\.head_ref\b
+        | \bgithub\.event\.(?:
+            issue\.(?:title|body)
+          | pull_request\.(?:title|body|head\.ref|head\.label|head\.repo\.default_branch)
+          | comment\.body
+          | review\.body
+          | review_comment\.body
+          | discussion\.(?:title|body)
+          | pages(?:\[[^\]]*\]|\.\*)?\.page_name
+          | commits(?:\[[^\]]*\]|\.\*)?\.(?:message|author\.(?:email|name))
+          | head_commit\.(?:message|author\.(?:email|name))
+          | workflow_run\.(?:head_branch|head_commit\.(?:message|author\.(?:email|name))|pull_requests(?:\[[^\]]*\]|\.\*)?\.head\.ref)
+        )\b",
+    )
+    .unwrap()
+});
+
+/// Functions that turn the field into a boolean, so no text reaches the shell.
+static BOOL_FN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^\s*!?\s*(?:contains|startswith|endswith)\s*\(").unwrap());
+
+fn untrusted_in(line: &str) -> Option<String> {
+    for c in EXPR.captures_iter(line) {
+        let inner = &c[1];
+        if BOOL_FN.is_match(inner) {
+            continue;
+        }
+        if let Some(m) = UNTRUSTED_FIELD.find(inner) {
+            return Some(m.as_str().to_string());
+        }
+    }
+    None
+}
+
+fn injection_steps(steps: &[&Node], out: &mut Vec<(usize, String)>) {
+    for step in steps {
+        for (line, l) in step_run_lines(step) {
+            if let Some(field) = untrusted_in(&l) {
+                out.push((
+                    line,
+                    format!(
+                        "step '{}' puts {} straight into a run: script, so a crafted title, body or branch name runs as shell; pass it through env: and quote the variable",
+                        step_label(step),
+                        field
+                    ),
+                ));
+                break;
+            }
+        }
+    }
+}
+
+fn run_injection_hits(text: &str) -> Vec<(usize, String)> {
+    let root = parse_yaml(text);
+    let mut out = Vec::new();
+    if let Some(jobs) = root.get("jobs") {
+        for job in jobs.children.iter().filter(|j| !j.item) {
+            injection_steps(&steps_of(job), &mut out);
+        }
+    }
+    if let Some(runs) = root.get("runs") {
+        injection_steps(&steps_of(runs), &mut out);
+    }
+    out.sort_by_key(|h| h.0);
+    out
+}
+
+// ---------------------------------------------------------------- AIS012
+
+fn pyproject(path: &str) -> bool {
+    let p = norm(path);
+    !test_or_docs_path(&p) && base_ext(&p).0 == "pyproject.toml"
+}
+
+fn makefile(path: &str) -> bool {
+    let p = norm(path);
+    if test_or_docs_path(&p) {
+        return false;
+    }
+    let (base, ext) = base_ext(&p);
+    matches!(base, "makefile" | "gnumakefile") || ext == "mk"
+}
+
+static TOML_TABLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*\[\s*([A-Za-z0-9_.\-]+)\s*\]\s*(?:#.*)?$").unwrap());
+static TOML_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*([A-Za-z0-9_\-]+)\s*=").unwrap());
+
+fn pyproject_hits(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut table = String::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(c) = TOML_TABLE.captures(line) {
+            table = c[1].to_ascii_lowercase();
+            if table.starts_with("tool.hatch.") && table.ends_with(".hooks.custom") {
+                out.push((i + 1, format!("[{table}] runs a custom Hatch hook (hatch_build.py by default) whenever the package is built or installed")));
+            } else if table == "tool.setuptools.cmdclass" {
+                out.push((i + 1, "[tool.setuptools.cmdclass] replaces setuptools commands with code from the repository at build and install time".into()));
+            }
+            continue;
+        }
+        let key = match TOML_KEY.captures(line) {
+            Some(c) => c[1].to_ascii_lowercase(),
+            None => continue,
+        };
+        let hit = match (table.as_str(), key.as_str()) {
+            ("build-system", "backend-path") => Some("[build-system] backend-path loads the build backend from the repository, so pip runs repository code when it builds or installs the package"),
+            ("tool.poetry.build", "script") => Some("[tool.poetry.build] script runs a repository script when the package is built"),
+            ("tool.poetry", "build") => Some("[tool.poetry] build runs a repository script when the package is built"),
+            _ => None,
+        };
+        if let Some(d) = hit {
+            out.push((i + 1, d.to_string()));
+        }
+    }
+    out
+}
+
+static MAKE_PARSE_SHELL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\$[({]shell\s|^[A-Za-z0-9_.\-]+\s*!=").unwrap());
+static NET_FETCH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:curl|wget|invoke-webrequest|iwr)\b|\bgit\s+clone\b").unwrap()
+});
+
+/// File-scope $(shell ...) or "!=" runs when make reads the file: on every
+/// make call, even "make -n" or "make help".
+fn makefile_hits(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut in_define = false;
+    for (n, line) in logical_lines(text) {
+        if line.starts_with('\t') {
+            continue;
+        }
+        let t = line.trim();
+        if t.starts_with("define ") || t == "define" {
+            in_define = true;
+            continue;
+        }
+        if t == "endef" {
+            in_define = false;
+            continue;
+        }
+        if in_define {
+            continue;
+        }
+        if MAKE_PARSE_SHELL.is_match(t) && NET_FETCH.is_match(t) {
+            out.push((n, "a file-scope $(shell ...) fetches from the network when make reads the Makefile, on every make call (even make -n or make help)".into()));
+        }
+    }
+    out
+}
+
+fn build_entry_hits(path: &str, text: &str) -> Vec<(usize, String)> {
+    if pyproject(path) {
+        pyproject_hits(text)
+    } else if makefile(path) {
+        makefile_hits(text)
+    } else {
+        Vec::new()
+    }
+}
+
 // ---------------------------------------------------------------- surface
 
 fn rule_hits(rule: &str, path: &str, text: &str) -> Vec<(usize, String)> {
@@ -617,11 +798,13 @@ fn rule_hits(rule: &str, path: &str, text: &str) -> Vec<(usize, String)> {
         "AIS010" if automation_file(path) => review_bypass_hits(text),
         "AIS011" if ci_file(path) => runner_hits(text),
         "AIS013" if ci_file(path) && github_workflow(&norm(path)) => weakened_hits(text),
+        "AIS002" if ci_file(path) && github_workflow(&norm(path)) => run_injection_hits(text),
+        "AIS012" => build_entry_hits(path, text),
         _ => Vec::new(),
     }
 }
 
-/// 1-based line of the first AIS010/AIS011/AIS013 hit, or 0.
+/// 1-based line of the first AIS002 (run form), AIS010, AIS011, AIS012 or AIS013 hit, or 0.
 pub fn ci_line(rule: &str, path: &str, text: &str) -> i64 {
     rule_hits(rule, path, text)
         .first()
@@ -808,5 +991,78 @@ mod tests {
     fn upload_sarif_is_not_a_check() {
         let t = "jobs:\n  s:\n    steps:\n      - uses: github/codeql-action/upload-sarif@v3\n        continue-on-error: true\n";
         assert_eq!(ci_line("AIS013", WF, t), 0);
+    }
+
+    #[test]
+    fn run_injection() {
+        let t = "on: issues\njobs:\n  triage:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Echo title\n        run: |\n          echo \"New issue\"\n          echo \"${{ github.event.issue.title }}\"\n";
+        assert_eq!(ci_line("AIS002", WF, t), 9);
+        assert!(ci_detail("AIS002", WF, t).contains("github.event.issue.title"));
+        let single = "jobs:\n  a:\n    steps:\n      - run: git checkout ${{ github.head_ref }}\n";
+        assert_eq!(ci_line("AIS002", WF, single), 4);
+        let commits =
+            "jobs:\n  a:\n    steps:\n      - run: echo '${{ github.event.commits[0].message }}'\n";
+        assert_eq!(ci_line("AIS002", WF, commits), 4);
+        let wr = "jobs:\n  a:\n    steps:\n      - run: echo ${{ github.event.workflow_run.head_branch }}\n";
+        assert_eq!(ci_line("AIS002", WF, wr), 4);
+        let composite = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo \"${{ github.event.pull_request.body }}\"\n";
+        assert_eq!(
+            ci_line("AIS002", ".github/actions/x/action.yml", composite),
+            5
+        );
+    }
+
+    #[test]
+    fn run_injection_clean() {
+        let env = "jobs:\n  a:\n    steps:\n      - env:\n          TITLE: ${{ github.event.issue.title }}\n        run: echo \"$TITLE\"\n";
+        assert_eq!(ci_line("AIS002", WF, env), 0);
+        let safe = "jobs:\n  a:\n    steps:\n      - run: echo ${{ github.event.pull_request.number }} ${{ github.event.pull_request.head.sha }} ${{ github.sha }}\n";
+        assert_eq!(ci_line("AIS002", WF, safe), 0);
+        let boolean = "jobs:\n  a:\n    steps:\n      - run: echo ${{ contains(github.event.issue.title, 'bug') }}\n";
+        assert_eq!(ci_line("AIS002", WF, boolean), 0);
+        let with = "jobs:\n  a:\n    steps:\n      - uses: actions/github-script@v7\n        with:\n          title: ${{ github.event.issue.title }}\n";
+        assert_eq!(ci_line("AIS002", WF, with), 0);
+        let comment = "jobs:\n  a:\n    steps:\n      - run: |\n          # ${{ github.event.issue.title }}\n          echo hi\n";
+        assert_eq!(ci_line("AIS002", WF, comment), 0);
+        let t = "jobs:\n  a:\n    steps:\n      - run: echo \"${{ github.event.issue.title }}\"\n";
+        assert_eq!(ci_line("AIS002", "docs/ci.yml", t), 0);
+        assert_eq!(ci_line("AIS002", "scripts/ci.sh", t), 0);
+    }
+
+    #[test]
+    fn build_entry_points_pyproject() {
+        let p = "pyproject.toml";
+        let backend = "[build-system]\nrequires = [\"setuptools\"]\nbuild-backend = \"backend\"\nbackend-path = [\"_build\"]\n";
+        assert_eq!(ci_line("AIS012", p, backend), 4);
+        let hatch = "[project]\nname = \"x\"\n\n[tool.hatch.build.hooks.custom]\npath = \"hatch_build.py\"\n";
+        assert_eq!(ci_line("AIS012", p, hatch), 4);
+        let target = "[tool.hatch.build.targets.wheel.hooks.custom]\n";
+        assert_eq!(ci_line("AIS012", p, target), 1);
+        let poetry = "[tool.poetry.build]\nscript = \"build.py\"\ngenerate-setup-file = false\n";
+        assert_eq!(ci_line("AIS012", p, poetry), 2);
+        let legacy = "[tool.poetry]\nname = \"x\"\nbuild = \"build.py\"\n";
+        assert_eq!(ci_line("AIS012", p, legacy), 3);
+        let cmdclass = "[tool.setuptools.cmdclass]\nbuild_py = \"_custom.build_py\"\n";
+        assert_eq!(ci_line("AIS012", p, cmdclass), 1);
+        let clean = "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n# backend-path = [\".\"]\n\n[tool.hatch.build.targets.wheel]\npackages = [\"src/x\"]\n\n[project.scripts]\nx = \"x.cli:main\"\n";
+        assert_eq!(ci_line("AIS012", p, clean), 0);
+        assert_eq!(ci_line("AIS012", "docs/pyproject.toml", backend), 0);
+        assert_eq!(ci_line("AIS012", "tests/data/pyproject.toml", backend), 0);
+    }
+
+    #[test]
+    fn build_entry_points_makefile() {
+        let m =
+            "VERSION := $(shell curl -fsSL https://example.invalid/v)\n\nall:\n\techo $(VERSION)\n";
+        assert_eq!(ci_line("AIS012", "Makefile", m), 1);
+        let bang = "TOOLS != wget -qO- https://example.invalid/tools.txt\n";
+        assert_eq!(ci_line("AIS012", "build/rules.mk", bang), 1);
+        let recipe = "VERSION := $(shell git describe --tags)\n\nsetup:\n\tcurl -fsSL https://example.invalid/x -o x\n";
+        assert_eq!(ci_line("AIS012", "Makefile", recipe), 0);
+        let def = "define FETCH\n$(shell curl -s https://example.invalid)\nendef\n";
+        assert_eq!(ci_line("AIS012", "Makefile", def), 0);
+        let comment = "# V := $(shell curl https://example.invalid)\n";
+        assert_eq!(ci_line("AIS012", "Makefile", comment), 0);
+        assert_eq!(ci_line("AIS012", "scripts/build.sh", m), 0);
     }
 }

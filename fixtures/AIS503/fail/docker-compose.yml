@@ -1,0 +1,10 @@
+services:
+  ollama:
+    image: ollama/ollama:0.5.4
+    ports:
+      - "127.0.0.1:8081:8080"
+      - "11434:11434"
+  web:
+    image: nginx:1.27
+    ports:
+      - "80:80"
