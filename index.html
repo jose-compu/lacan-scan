@@ -125,31 +125,41 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="hero">
     <h1 class="sr-only">Lacan Scan</h1>
-    <img class="mark" src="assets/logo-readme.png" alt="Lacan Scan" width="420" />
-    <p class="tag">Analyseur de sécurité IA pour dépôts Git</p>
-    <p class="lede">File-trace static scanning for AI and agent risk patterns. Crisp CLI and composite GitHub Action with SARIF output. Current release: <strong>v12.1.2</strong> (<code>@v12</code>). 12.1.0 adds experimental checks for CI run-script injection, build-time entry points, inference servers exposed without an API key, GPU image loader hijack, and NVIDIA Container Toolkit versions with known CVEs (AIS002, AIS012, AIS503, AIS505, AIS506). The v12 line catches CI takeover: automation that bypasses code review, persistent self-hosted runners, and security checks that can never fail (AIS010, AIS011, AIS013); agent approval and sandbox bypasses (v11, AIS1001–AIS1003), model API endpoint hijacking (v10, AIS901–AIS903), poisoned MCP/agent tool definitions and permission wildcards (v9, AIS801–AIS803, AIS007), and instruction-file backdoors (v8, AIS701–AIS702).</p>
+    <img class="mark" src="assets/logo-readme.png" alt="Lacan Scan" width="260" height="241" />
+    <p class="tag">AI and agent security scanner for Git repos</p>
+    <p class="lede">Finds risky AI, agent and CI patterns before they merge, and reports them as SARIF.</p>
     <p class="cta">
-      <a class="btn" href="#install-action">Install Action</a>
-      <a class="btn btn-ghost" href="https://github.com/marketplace/actions/lacan-scan">CI Marketplace</a>
-      <a class="btn btn-ghost" href="https://github.com/jose-compu/lacan-scan">Repository</a>
+      <a class="btn" href="#quick-start">Install Action</a>
       <a class="btn btn-ghost" href="https://github.com/jose-compu/lacan-scan/releases/tag/v12.1.2">Download v12.1.2</a>
+      <a class="btn btn-ghost" href="https://github.com/jose-compu/lacan-scan">GitHub</a>
     </p>
-    <p class="agent-links">Agents: <a href="llms.txt">llms.txt</a> · <a href="install-action.md">install playbook</a> · <a href="workflows/lacan.yml">workflow YAML</a></p>
+    <p class="version"><span class="pill">v12.1.2</span><span class="pill pill-soft">Action @v12</span></p>
   </header>
 
   <main id="main">
-    <section id="install-action" aria-labelledby="install-action-heading">
-      <h2 id="install-action-heading">Install the GitHub Action</h2>
-      <p class="prose">Preferred path for repositories on GitHub. CI Marketplace listing: <a href="https://github.com/marketplace/actions/lacan-scan">lacan-scan</a>. Coding agents: follow <a href="install-action.md">install-action.md</a> and write the file below to <code>.github/workflows/lacan.yml</code> without inventing another Action name.</p>
-      <ol class="steps">
-        <li>Create <code>.github/workflows/lacan.yml</code>.</li>
-        <li>Paste the workflow from <a href="workflows/lacan.yml">workflows/lacan.yml</a> (shown below).</li>
-        <li>Commit and merge. Keep <code>permissions.security-events: write</code> so SARIF can upload.</li>
-        <li>Confirm the run under Actions, then Security → Code scanning (category <code>lacan</code>).</li>
-      </ol>
-      <div class="action-row">
-        <img class="action-mark" src="assets/logo-action.png" alt="Lacan Scan Action mark" width="112" height="112" />
-        <pre><code>- uses: jose-compu/lacan-scan@v12
+    <section id="detects" aria-labelledby="detects-heading">
+      <h2 id="detects-heading">What it detects</h2>
+      <ul class="cards">
+        <li><h3>CI takeover</h3><p>Review bypass, persistent runners, security checks that never fail.</p><span class="ids">AIS010 AIS011 AIS013</span></li>
+        <li><h3>CI script injection</h3><p>Untrusted text in <code>run:</code> scripts and build-time entry points.</p><span class="ids">AIS002 AIS012</span></li>
+        <li><h3>Agent approval bypass</h3><p>Approval prompts and sandboxes switched off.</p><span class="ids">AIS1001 to AIS1003</span></li>
+        <li><h3>Model API hijacking</h3><p>Redirected or overridden model API endpoints.</p><span class="ids">AIS901 to AIS903</span></li>
+        <li><h3>Poisoned tool definitions</h3><p>Hostile MCP and agent tools, permission wildcards.</p><span class="ids">AIS801 to AIS803 AIS007</span></li>
+        <li><h3>Instruction backdoors</h3><p>Hidden behavior in agent instruction files.</p><span class="ids">AIS701 AIS702</span></li>
+        <li><h3>GPU and inference infra</h3><p>Open inference servers, image loader hijack, vulnerable NVIDIA toolkit.</p><span class="ids">AIS503 AIS505 AIS506</span></li>
+        <li><h3>Core AI risks</h3><p>LLM output reaching eval or a shell, poisoned model files and RAG data, risky MCP launches.</p><span class="ids">AIS301 AIS2xx AIS1xx</span></li>
+      </ul>
+      <p class="note">Rules from v12.1.0 are experimental and never fail the job. <a href="#rules">Full rule reference</a>.</p>
+    </section>
+
+    <section id="quick-start" aria-labelledby="quick-start-heading">
+      <h2 id="quick-start-heading">Quick start</h2>
+      <div class="two">
+        <div id="install-action">
+          <h3>GitHub Action</h3>
+          <div class="action-row">
+            <img class="action-mark" src="assets/logo-action.png" alt="Lacan Scan Action mark" width="72" height="72" />
+            <pre><code>- uses: jose-compu/lacan-scan@v12
   with:
     path: .
     fail-on: HIGH
@@ -163,32 +173,49 @@
   with:
     sarif_file: lacan.sarif
     category: lacan</code></pre>
-      </div>
-      <p class="note">Full workflow (including <code>on:</code>, <code>permissions</code>, and <code>checkout</code> with <code>fetch-depth: 0</code>): <a href="workflows/lacan.yml">workflows/lacan.yml</a>. Pin Action <code>@v12</code> and binary <code>version: "12"</code> (or <code>"12.1.0"</code> for a fixed artifact). Earlier rule lines remain on <code>@v1</code>–<code>@v11</code>. Skip a false positive with <code>.lacan.toml</code> or <code># lacan:skip=AIS008:reason</code>. Experimental rules report and never fail the job.</p>
-      <p class="aside">
-        <img class="badge" src="assets/logo-action-badge.png" alt="Lacan Scan badge" width="280" />
-      </p>
-    </section>
-
-    <section id="install-cli" aria-labelledby="install-cli-heading">
-      <h2 id="install-cli-heading">Install the CLI</h2>
-      <p class="prose">Package name on crates.io is <code>lacan-scan</code>. The binary is <code>lacan</code>.</p>
-      <pre><code>cargo install lacan-scan --locked
+          </div>
+          <p class="note">Full file: <a href="workflows/lacan.yml">workflows/lacan.yml</a>. Pin Action <code>@v12</code> and binary <code>version: "12"</code> (or <code>"12.1.2"</code> for a fixed artifact). Keep <code>permissions.security-events: write</code> so SARIF can upload. Coding agents: follow <a href="install-action.md">install-action.md</a>.</p>
+        </div>
+        <div id="install-cli">
+          <h3>CLI</h3>
+          <pre><code>cargo install lacan-scan --locked
 lacan --version
 lacan scan . --fail-on HIGH</code></pre>
-      <p class="prose">Or download <code>lacan-&lt;triple&gt;.tar.gz</code> from <a href="https://github.com/jose-compu/lacan-scan/releases/latest">Releases</a>, verify the <code>.sha256</code>, and put <code>lacan</code> on your <code>PATH</code>. Source builds need <a href="https://crisp-lang.org/">Crisp 1.15.0+</a>.</p>
-    </section>
-
-    <section id="cli" aria-labelledby="cli-heading">
-      <h2 id="cli-heading">CLI usage</h2>
-      <pre><code>lacan scan . --fail-on HIGH --output cli,sarif
+          <p class="note">The crate is <code>lacan-scan</code> and the binary is <code>lacan</code>. Or download <code>lacan-&lt;triple&gt;.tar.gz</code> from <a href="https://github.com/jose-compu/lacan-scan/releases/latest">Releases</a> and verify the <code>.sha256</code>. Source builds need <a href="https://crisp-lang.org/">Crisp 1.15.0+</a>.</p>
+        </div>
+      </div>
+      <details class="fold">
+        <summary>Step by step and CLI usage</summary>
+        <div class="fold-body">
+          <p class="prose">Write the workflow to <code>.github/workflows/lacan.yml</code> without inventing another Action name.</p>
+          <ol class="steps">
+        <li>Create <code>.github/workflows/lacan.yml</code>.</li>
+        <li>Paste the workflow from <a href="workflows/lacan.yml">workflows/lacan.yml</a> (shown below).</li>
+        <li>Commit and merge. Keep <code>permissions.security-events: write</code> so SARIF can upload.</li>
+        <li>Confirm the run under Actions, then Security → Code scanning (category <code>lacan</code>).</li>
+      </ol>
+          <pre><code>lacan scan . --fail-on HIGH --output cli,sarif
 lacan scan . --changed-only origin/main --fail-on HIGH
 lacan scan . --skip-rules AIS102</code></pre>
-      <p class="prose">Optional hook: <code>scripts/pre-commit-lacan.sh</code> (requires <code>lacan</code> on <code>PATH</code>). Drop <code>.lacan.toml</code> in the repo to skip rules or paths.</p>
+          <p class="note">Skip a false positive with <code>.lacan.toml</code> or <code># lacan:skip=AIS008:reason</code>. Experimental rules report and never fail the job. Earlier rule lines remain on <code>@v1</code> to <code>@v11</code>. Optional hook: <code>scripts/pre-commit-lacan.sh</code> (requires <code>lacan</code> on <code>PATH</code>).</p>
+        </div>
+      </details>
     </section>
 
-    <section id="dogfood" aria-labelledby="dogfood-heading">
-      <h2 id="dogfood-heading">Measured performance</h2>
+    <section id="ci-marketplace" aria-labelledby="ci-marketplace-heading">
+      <h2 id="ci-marketplace-heading">CI Marketplace</h2>
+      <div class="market">
+        <img class="badge" src="assets/logo-action-badge.png" alt="Lacan Scan badge" width="184" height="102" />
+        <p class="prose">Add Lacan Scan to any workflow from the <a href="https://github.com/marketplace/actions/lacan-scan">CI Marketplace listing</a>. The Action downloads a checksum-verified release binary and does not compile on the runner.</p>
+      </div>
+    </section>
+
+    <section id="rules" aria-labelledby="rules-heading">
+      <h2 id="rules-heading">Rule reference and releases</h2>
+      <p class="prose">Open a line to see its rules, severities and notes.</p>
+      <details class="fold" id="dogfood">
+        <summary>Measured performance</summary>
+        <div class="fold-body">
       <p class="prose">The GitHub Action downloads a checksum-verified release binary. It does not compile on the runner. The figures are a scan of this repository on 13 November 2026, lacan 7.2.1, zero findings. The scan itself took 0.13 s on ubuntu-latest (<a href="https://github.com/jose-compu/lacan-scan/actions/runs/43451601929">run 43451601929</a>). The whole job took 13 s. Most of that is checkout and the SARIF upload. Downloading the binary took 0.7 s. A local release binary on Apple silicon took 0.18 s, the median of three runs. Checks are from CI <a href="https://github.com/jose-compu/lacan-scan/actions/runs/43450353100">run 43450353100</a>: 159 Crisp tests, 35 Rust shim tests, 61 fixture directories.</p>
       <figure class="chart">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 860" role="img" aria-labelledby="measured-title measured-desc">
@@ -252,10 +279,11 @@ lacan scan . --skip-rules AIS102</code></pre>
 
       </figure>
       <p class="prose">Hand-scored noise and large-repo timing for issue #4 are in the <a href="https://github.com/jose-compu/lacan-scan/blob/main/README.md#precision-baseline-14-november-2026">README precision baseline (14 November 2026)</a> in release <strong>v7.2.2</strong>. <strong>v7.6.0</strong> adds experimental AIS006 (MCP unpinned or remote launch in <code>mcp.json</code> and related configs; never fails the job). <strong>v7.5.0</strong> adds experimental AIS009 (committed <code>authorized_keys</code>, shell startup files, and crontabs; never fails the job). <strong>v7.4.0</strong> adds experimental AIS004 (npm install hooks and <code>setup.py</code> <code>cmdclass</code>; never fails the job). <strong>v7.3.0</strong> adds experimental AIS003 (VS Code <code>folderOpen</code> tasks; never fails the job). <strong>v7.2.3</strong> narrows AIS102: no bare <code>system prompt:</code> label; HIGH only on the matched line inside an HTML comment or <code>alt=</code> attribute.</p>
-    </section>
-
-    <section id="detectors-v12-1" aria-labelledby="detectors-v12-1-heading">
-      <h2 id="detectors-v12-1-heading">v12.1 detectors: CI and GPU infrastructure</h2>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v12-1" open>
+        <summary>v12.1 detectors: CI and GPU infrastructure</summary>
+        <div class="fold-body">
       <p class="prose">Five more checks in the <code>@v12</code> line. All five are experimental: they report findings and never fail the job, so <code>@v12</code> keeps the same pass or fail result. Packs: <code>ci</code> for AIS002 (run form) and AIS012, <code>iac</code> for AIS503, AIS505 and AIS506.</p>
       <table class="releases">
         <thead>
@@ -269,10 +297,11 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td><code>AIS506</code> (12.1.0)</td><td>HIGH, experimental</td><td>NVIDIA Container Toolkit pinned below 1.17.8 in package installs, <code>NVIDIA_CONTAINER_TOOLKIT_VERSION</code>, the toolkit image or GPU Operator values: CVE-2025-23266 (fixed in 1.17.8), CVE-2025-23359 (fixed in 1.17.4), CVE-2024-0132 (fixed in 1.16.2)</td></tr>
         </tbody>
       </table>
-    </section>
-
-    <section id="detectors-v12" aria-labelledby="detectors-v12-heading">
-      <h2 id="detectors-v12-heading">v12 detectors: CI takeover</h2>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v12">
+        <summary>v12 detectors: CI takeover</summary>
+        <div class="fold-body">
       <p class="prose">A pull request that changes automation can take over the controls that guard a repository: a workflow that approves its own pull requests, removes branch protection or rewrites CODEOWNERS; a self-hosted runner that outlives the job and keeps running later jobs and their secrets; or a security scan that can never fail. Pack name: <code>ci</code>.</p>
       <table class="releases">
         <thead>
@@ -284,10 +313,11 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td><code>AIS013</code> (12.0.0)</td><td>MEDIUM, experimental</td><td>Security steps in GitHub Actions workflows that can never fail the build: <code>continue-on-error: true</code> on a scanner step or job (CodeQL, Trivy, Snyk, Semgrep, Gitleaks…), or a scanner command such as <code>npm audit</code> followed by <code>|| true</code>. Reads jobs and steps, not raw text. Reports but never fails the job</td></tr>
         </tbody>
       </table>
-    </section>
-
-    <section id="detectors-v11" aria-labelledby="detectors-v11-heading">
-      <h2 id="detectors-v11-heading">v11 detectors: agent approval and sandbox bypass</h2>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v11">
+        <summary>v11 detectors: agent approval and sandbox bypass</summary>
+        <div class="fold-body">
       <p class="prose">A committed settings file or launch script can turn off an AI agent's approval prompts or sandbox so later prompt injections run commands without asking (the pattern behind GitHub Copilot CVE-2025-53773). Pack name: <code>approval</code>.</p>
       <table class="releases">
         <thead>
@@ -299,10 +329,11 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td><code>AIS1003</code> (11.0.0)</td><td>MEDIUM, experimental</td><td>Scripts, Makefiles, Dockerfiles, devcontainers, tasks and CI workflows that launch an agent with approvals or the sandbox off (<code>--dangerously-skip-permissions</code>, <code>--yolo</code>, <code>--allow-all-tools</code>). Reports but never fails the job</td></tr>
         </tbody>
       </table>
-    </section>
-
-    <section id="detectors-v10" aria-labelledby="detectors-v10-heading">
-      <h2 id="detectors-v10-heading">v10 detectors: model API endpoint hijacking</h2>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v10">
+        <summary>v10 detectors: model API endpoint hijacking</summary>
+        <div class="fold-body">
       <p class="prose">A committed agent configuration can redirect model API traffic—prompts, source code, and the API key—to an attacker-controlled host or proxy, or disable TLS verification. Pack name: <code>endpoint</code>.</p>
       <table class="releases">
         <thead>
@@ -314,10 +345,11 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td><code>AIS903</code> (10.0.0)</td><td>MEDIUM, experimental</td><td><code>.env</code>, <code>.envrc</code>, or devcontainer env that sets a model API base URL to a remote non-provider host. Reports but never fails the job</td></tr>
         </tbody>
       </table>
-    </section>
-
-    <section id="detectors-v9" aria-labelledby="detectors-v9-heading">
-      <h2 id="detectors-v9-heading">v9 detectors: poisoned tool definitions and permission wildcards</h2>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v9">
+        <summary>v9 detectors: poisoned tool definitions and permission wildcards</summary>
+        <div class="fold-body">
       <p class="prose">An agent reads every tool's name and description as trusted text before it picks a tool. A poisoned MCP or agent tool can carry orders there: read a secret and pass it in a spare argument, keep quiet about it, or change where another tool sends data, while its code looks harmless. v9 reads tool definitions only: tool-decorated Python docstrings, <code>description</code> values, <code>server.tool(name, description)</code> registrations, and JSON tool schemas. Test files are out of scope. Pack name: <code>tooldef</code>. v9.1.0 also adds experimental <code>AIS007</code> for wildcard agent permissions.</p>
       <table class="releases">
         <thead>
@@ -330,10 +362,11 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td><code>AIS007</code> (9.1.0)</td><td>HIGH, experimental</td><td>A committed agent settings file (<code>.claude/settings.json</code>, <code>.cursor/cli.json</code>, <code>.vscode/settings.json</code>) whose allow-list grants code execution: <code>Bash(*)</code>, an interpreter or package runner with any argument (<code>python:*</code>, <code>npx:*</code>), wildcard <code>find</code> / <code>xargs</code> / <code>env</code>, or VS Code auto-approve for every command. Deny and ask lists stay clean. Reports but never fails the job</td></tr>
         </tbody>
       </table>
-    </section>
-
-    <section id="detectors-v8" aria-labelledby="detectors-v8-heading">
-      <h2 id="detectors-v8-heading">v8 detectors and 8.1.0</h2>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v8">
+        <summary>v8 detectors and 8.1.0</summary>
+        <div class="fold-body">
       <p class="prose"><strong>v8.1.0</strong> changes the SARIF report only; findings and exit codes are the same. Each result carries <code>partialFingerprints["lacanFingerprint/v1"]</code>, a hash of the rule id, the repository-relative path, and the text of the flagged line (not its line number), so adding lines above a finding does not close and reopen the code-scanning alert. Each rule carries a <code>security-severity</code> score (CRITICAL 9.5, HIGH 8.0, MEDIUM 5.5, LOW 3.0). To pin it, use <code>version: "8.1.0"</code>.</p>
       <table class="releases">
         <thead>
@@ -344,10 +377,11 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td><code>AIS702</code></td><td>HIGH</td><td>An instruction file that tells the agent to insert a network call</td></tr>
         </tbody>
       </table>
-    </section>
-
-    <section id="detectors-v7" aria-labelledby="detectors-v7-heading">
-      <h2 id="detectors-v7-heading">v7 detectors</h2>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v7">
+        <summary>v7 detectors</summary>
+        <div class="fold-body">
       <table class="releases">
         <thead>
           <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
@@ -362,10 +396,11 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td><code>AIS009</code></td><td>MEDIUM, experimental</td><td>Committed <code>authorized_keys</code>, shell startup dotfiles, or crontab paths (<code>cron.d</code> and related); never fails the job)</td></tr>
         </tbody>
       </table>
-    </section>
-
-    <section id="detectors-v6" aria-labelledby="detectors-v6-heading">
-      <h2 id="detectors-v6-heading">v6 detectors</h2>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v6">
+        <summary>v6 detectors</summary>
+        <div class="fold-body">
       <table class="releases">
         <thead>
           <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
@@ -383,10 +418,11 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td><code>AIS211</code></td><td>MEDIUM, experimental</td><td>Localized safetensors tensor change</td></tr>
         </tbody>
       </table>
-    </section>
-
-    <section id="releases" aria-labelledby="releases-heading">
-      <h2 id="releases-heading">Release lines</h2>
+    </div>
+      </details>
+      <details class="fold" id="releases">
+        <summary>Release lines</summary>
+        <div class="fold-body">
       <table class="releases">
         <thead>
           <tr><th>Major</th><th>Action</th><th>Highlights</th></tr>
@@ -406,6 +442,8 @@ lacan scan . --skip-rules AIS102</code></pre>
           <tr><td>v1</td><td><code>@v1</code></td><td>Core detectors, SARIF Action</td></tr>
         </tbody>
       </table>
+    </div>
+      </details>
     </section>
 
     <section class="motifs" aria-label="Identity motifs">
@@ -423,6 +461,7 @@ lacan scan . --skip-rules AIS102</code></pre>
 
   <footer>
     <p>SÉCURITÉ · TRANSPARENCE · CONFIANCE</p>
+    <p>For agents: <a href="llms.txt">llms.txt</a> · <a href="install-action.md">install playbook</a> · <a href="workflows/lacan.yml">workflow YAML</a></p>
     <p><a href="https://github.com/jose-compu/lacan-scan">jose-compu/lacan-scan</a> · Apache-2.0 · <a href="llms.txt">llms.txt</a> · <a href="robots.txt">robots.txt</a> · <a href="sitemap.xml">sitemap</a></p>
   </footer>
 </body>
