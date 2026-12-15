@@ -129,8 +129,11 @@ pub ais208(path: str, text: str) -> vec<Finding> = {
 }
 
 -- v6 L4: safety-stripping fine-tune sets (AIS209 experimental)
+-- Typed empty list: Crisp 1.15 infers a bare new() here as JSON.
+no_findings() -> vec<Finding> = new()
+
 pub ais209(path: str, text: str) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     if has_skip(text, "AIS209") {
         out
     } else {
