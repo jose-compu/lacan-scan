@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           rustc --version
-          cargo install crisp-lang --locked --version 1.14.0
+          cargo install crisp-lang --locked --version 1.15.0
       - name: Install aarch64 Linux linker
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: |
@@ -111,15 +111,20 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 12.1.1
+            ## 12.1.2
 
-            Maintenance patch with no change in findings. Lacan Scan is written in Crisp/Rust, and this release builds with Crisp 1.14.0 (up from 1.11.1).
+            Maintenance patch with no change in findings. Lacan Scan is written in Crisp/Rust, and this release builds with Crisp 1.15.0 (up from 1.14.0).
 
-            More of the scanner now lives in Crisp. Fifteen string and list helpers that sat in the Rust shim (`lacan_shim`) now come from the Crisp 1.14 prelude (`std.string`, `std.vec`) or from a new Crisp module, `src/text.crp`: about 130 lines of Rust are gone. That includes the AIS006 vendor MCP endpoint allowlist (now a Crisp module constant), the AIS208 n-gram counter, the SARIF `security-severity` scores, the GitHub Actions step detector, and the changed-only path filter. The project also sets `cargo_name` in `crisp.toml`, so the Cargo package stays `lacan-scan` and the binary stays `lacan` without rewriting the emitted manifest.
+            More of the scanner moved from the Rust shim (`lacan_shim`) into Crisp: about 370 lines of Rust are gone.
 
-            Rule ids, severities, messages, line numbers, exit codes, and the CLI, JSON, SARIF, and JUnit reports are byte for byte the same as v12.1.0 on every fixture. Building from source now needs Crisp 1.14.0 or later (`cargo install crisp-lang --locked`).
+            - `.lacan.toml` parsing is now Crisp (`src/config.crp`): `skip-rules`, `[ignore]` path specs, comments, quoting, and the byte order mark, using the new Crisp 1.15 characters and char literals.
+            - The CLI text report and the JUnit report, with their XML escaping, are now Crisp.
+            - Command-line arguments, exit codes, stderr output, the version string, and file name and extension helpers now come from the Crisp 1.15 standard library.
+            - Four unused Rust helpers were removed.
 
-            Thanks to @Aadithya-kl and everyone who reports false positives. No outside pull requests landed since v12.1.0.
+            Rule ids, severities, messages, line numbers, exit codes, and the CLI, JSON, SARIF, and JUnit reports are byte for byte the same as v12.1.1 on every fixture. Building from source now needs Crisp 1.15.0 or later (`cargo install crisp-lang --locked`).
+
+            Thanks to @Aadithya-kl and everyone who reports false positives. No outside pull requests landed since v12.1.1.
 
             ## GitHub Action
             ```yaml
@@ -134,7 +139,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.1.1"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.1.2"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:
@@ -168,7 +173,7 @@ jobs:
         run: |
           set -euo pipefail
           rustc --version
-          cargo install crisp-lang --locked --version 1.14.0
+          cargo install crisp-lang --locked --version 1.15.0
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates_io_auth
       - name: Publish lacan-scan to crates.io

@@ -5,7 +5,8 @@
 -- (AIS505), NVIDIA Container Toolkit below 1.17.8 (AIS506).
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { re_find_line, path_extension, infra_line, infra_detail, read_text }
+use lacan_shim { re_find_line, infra_line, infra_detail, read_text }
+use text { path_extension }
 
 pub ais501(path, text) -> vec<Finding> = {
     out := new()

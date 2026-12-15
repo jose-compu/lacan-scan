@@ -12,10 +12,11 @@ finding_is_high(f) = {
     severity_rank(f.severity) >= severity_rank(Severity.High)
 }
 use lacan_shim {
-    find_invisible_line_in, line_is_hidden_markup, re_find_line, path_basename,
-    path_extension, decode_hidden_payloads, chat_template_issue, read_text,
-    prompt_sink_line, instruction_override_line, control_token_line
+    find_invisible_line_in, line_is_hidden_markup, re_find_line,
+    decode_hidden_payloads, chat_template_issue, read_text, prompt_sink_line,
+    instruction_override_line, control_token_line
 }
+use text { path_basename, path_extension }
 
 -- v7.2 experimental: retrieved or user data reaches a system prompt (same function).
 pub ais104(path, text) -> vec<Finding> = {

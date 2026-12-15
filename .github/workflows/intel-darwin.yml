@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           rustc --version
-          cargo install crisp-lang --locked --version 1.14.0
+          cargo install crisp-lang --locked --version 1.15.0
 
       - name: Emit + release build
         run: |

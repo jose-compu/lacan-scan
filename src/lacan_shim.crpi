@@ -1,17 +1,9 @@
 -- Sidecar extern rust decls for lacan_shim (Crisp #116 / #168 json).
 
 extern rust lacan_shim {
-    cli_args() -> vec<str>
-    process_exit(code: int)
-    tool_version() -> str
     discover(root: str, excludes: vec<str>) -> vec<str>
     read_text(path: str, max_bytes: int) -> str
     file_len(path: str) -> int
-    path_basename(path: str) -> str
-    path_extension(path: str) -> str
-    path_matches_spec(path: str, spec: str) -> bool
-    config_skip_rules(text: str) -> vec<str>
-    config_ignores(text: str, rule_id: str, path: str) -> bool
     re_is_match(pattern: str, text: str) -> bool
     re_find_line(pattern: str, text: str) -> int
     line_is_hidden_markup(text: str, line: int) -> bool
@@ -24,8 +16,6 @@ extern rust lacan_shim {
     json_escape(s: str) -> str
     xml_escape(s: str) -> str
     write_file(path: str, contents: str) -> bool
-    eprint_line(msg: str)
-    print_line(msg: str)
     json_empty_array() -> json
     json_push(arr: json, item: json) -> json
     json_len(v: json) -> int
@@ -34,8 +24,6 @@ extern rust lacan_shim {
     json_set(obj: json, key: str, val: json) -> json
     json_object_str(key: str, val: str) -> json
     sarif_fingerprints(ids: vec<str>, files: vec<str>, lines: vec<int>) -> vec<str>
-    render_junit_report(ids: vec<str>, severities: vec<str>, files: vec<str>, messages: vec<str>) -> str
-    render_text_report(ids: vec<str>, severities: vec<str>, topics: vec<str>, atlases: vec<str>, files: vec<str>, lines: vec<int>, messages: vec<str>) -> str
     git_changed_files(root: str, base: str) -> vec<str>
     git_is_repo(root: str) -> bool
     safetensors_header_issue(path: str) -> str

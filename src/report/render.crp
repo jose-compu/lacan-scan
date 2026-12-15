@@ -1,12 +1,12 @@
--- Reports: JSON/SARIF via Crisp 1.11 json literals; text/junit via shim.
+-- Reports: JSON/SARIF via Crisp json literals and shim json helpers; text and
+-- JUnit reports are rendered in Crisp (src/text.crp).
 
 use finding { Severity, make_finding, severity_name, singleton_finding }
 use lacan_shim {
-    render_text_report, render_junit_report, json_empty_array, json_push,
-    json_pretty, json_string, json_set, json_object_str, sarif_fingerprints,
-    write_file
+    json_empty_array, json_push, json_pretty, json_string, json_set,
+    json_object_str, sarif_fingerprints, write_file
 }
-use text { str_vec_push, sarif_security_severity }
+use text { str_vec_push, sarif_security_severity, render_text_report, render_junit_report }
 
 report_mentions(hay: str, needle: str) = contains(hay, needle)
 

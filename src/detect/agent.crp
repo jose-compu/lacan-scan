@@ -3,11 +3,12 @@
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
 use lacan_shim {
     agent_permission_line, agent_permission_entry, re_find_line, re_is_match,
-    path_basename, path_extension, read_text, pipe_line_trusted,
-    pipe_line_doc_installer, pipe_line_regex_def, npm_lifecycle_hook_line,
-    line_is_pipe_shell_risk
+    read_text, pipe_line_trusted, pipe_line_doc_installer, pipe_line_regex_def,
+    npm_lifecycle_hook_line, line_is_pipe_shell_risk
 }
-use text { gha_step_item_line, mcp_remote_url_allowed }
+use text {
+    gha_step_item_line, mcp_remote_url_allowed, path_basename, path_extension
+}
 
 -- AIS002 helpers. Crisp string interpolation forbids `{` in double-quoted
 -- literals, so untrusted github.event.* is matched with str_contains (no braces).

@@ -1,6 +1,7 @@
 -- Safe walker and file class tags.
 
-use lacan_shim { discover, path_basename, path_extension }
+use lacan_shim { discover }
+use text { path_basename, path_extension }
 
 pub type FileClass = | Source | Config | Workflow | Docker | Kubernetes | Terraform | Docs | Data | GitMeta | Other
 

@@ -18,12 +18,14 @@ use detect.iac { scan_iac, scan_infra }
 use report.render {
     render_text, render_json, render_json_with_stats, render_sarif, render_junit, render_scan_summary
 }
-use config { resolve_config_text, union_strs, filter_ignored }
+use config { resolve_config_text, union_strs, filter_ignored, config_skip_rules }
 use lacan_shim {
-    cli_args, process_exit, read_text, print_line, eprint_line, write_file,
-    git_changed_files, git_is_repo, tool_version, config_skip_rules
+    read_text, write_file, git_changed_files, git_is_repo
 }
-use text { split_csv, str_vec_push, filter_paths }
+use text {
+    split_csv, str_vec_push, filter_paths, cli_args, process_exit, print_line,
+    eprint_line, tool_version
+}
 
 type ScanOpts = {
     path: str
@@ -188,7 +190,7 @@ parse_args(argv: vec<str>) = {
 rule_enabled_with(opts, skip: vec<str>, id: str, pack: str) = {
     if id in skip {
         false
-    } else if len(opts.rules) == 0 {
+    } else if len(vec_of(opts.rules)) == 0 {
         true
     } else {
         has_item(opts.rules, id) || has_item(opts.rules, pack)
@@ -308,10 +310,14 @@ empty_scan_warning(opts) = if opts.changed_only {
 
 has_item(xs: vec<str>, item: str) = item in xs
 
+-- Crisp 1.15 lowers len() of a record field as a JSON length; pass the field
+-- through a typed parameter first.
+vec_of(xs: vec<str>) -> vec<str> = xs
+
 emit_reports(result, opts) = {
     findings := result.findings
     i mut:= 0
-    while i < len(opts.outputs) {
+    while i < len(vec_of(opts.outputs)) {
         fmt := opts.outputs[i]
         if fmt == "cli" {
             print_line(render_text(findings))
