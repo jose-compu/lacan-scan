@@ -1,6 +1,6 @@
 # Lacan Scan roadmap
 
-Last updated 14 December 2026, after v12.1.1. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
+Last updated 14 December 2026, after v12.1.2. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
 
 ## Versioning rule
 
@@ -12,7 +12,7 @@ Last updated 14 December 2026, after v12.1.1. This page lists what ships today a
 
 New blocking rules arrive only in a major version, so `@v12` never starts failing a mainline after a minor or patch update. Experimental rules report findings but never fail the job. Each issue below names its expected bump.
 
-## Where we are: v12.1.1
+## Where we are: v12.1.2
 
 54 rule ids ship. 31 are blocking at `--fail-on HIGH` or lower; 23 are experimental. Implementation is Crisp plus a Rust shim (regex, tree-sitter for Python and TypeScript, a sandboxed template renderer, binary readers for model files).
 

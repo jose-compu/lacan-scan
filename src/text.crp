@@ -28,7 +28,7 @@ pub str_vec_push(xs: vec<str>, item: str) -> vec<str> = {
     out
 }
 
-listed(xs: vec<str>, item: str) -> bool = item in xs
+pub listed(xs: vec<str>, item: str) -> bool = item in xs
 
 -- Paths of all that also appear in changed, in the order of all.
 pub filter_paths(all: vec<str>, changed: vec<str>) -> vec<str> = {
@@ -118,6 +118,143 @@ pub sarif_security_severity(severity: str) -> str = {
     }
 }
 
+-- Process, path and JSON wrappers over the Crisp 1.15 standard library
+-- (std.process, std.env, std.path). Moved from lacan_shim in v12.1.2.
+
+pub cli_args() -> vec<str> = argv()
+
+pub process_exit(code: int) -> () = exit(code + 0)
+
+pub tool_version() -> str = pkg_version()
+
+-- print(x) of a plain value uses debug formatting, so interpolate.
+pub print_line(msg: str) = print("{msg}")
+
+pub eprint_line(msg: str) = eprint(msg)
+
+pub path_basename(path: str) -> str = basename(path)
+
+pub path_extension(path: str) -> str = match extension(path) {
+    some(e) -> e
+    none -> ""
+}
+
+-- Characters cs[lo..hi] as a string (char indices; Crisp has no string length
+-- or open-ended slices, so text is cut through its char vector).
+pub char_slice(cs: vec<char>, lo: int, hi: int) -> str = {
+    parts := new()
+    i mut:= lo
+    while i < hi {
+        c := cs[i]
+        push(parts, "{c}")
+        i = i + 1
+    }
+    join(parts, "")
+}
+
+-- s without its first n characters.
+pub drop_chars(s: str, n: int) -> str = {
+    cs := chars(s)
+    total := len(cs)
+    char_slice(cs, n, total)
+}
+
+-- s with every trailing ch removed.
+pub trim_end_char(s: str, ch: char) -> str = {
+    cs := chars(s)
+    hi mut:= len(cs)
+    while hi > 0 && cs[hi - 1] == ch {
+        hi = hi - 1
+    }
+    char_slice(cs, 0, hi)
+}
+
+-- s with every leading ch removed.
+pub trim_start_char(s: str, ch: char) -> str = {
+    cs := chars(s)
+    total := len(cs)
+    lo mut:= 0
+    while lo < total && cs[lo] == ch {
+        lo = lo + 1
+    }
+    char_slice(cs, lo, total)
+}
+
+-- XML attribute and text escaping for the JUnit report.
+pub xml_escape(s: str) -> str = {
+    parts := new()
+    for c in chars(s) {
+        if c == '&' {
+            push(parts, "&amp;")
+        } else if c == '<' {
+            push(parts, "&lt;")
+        } else if c == '>' {
+            push(parts, "&gt;")
+        } else if c == '"' {
+            push(parts, "&quot;")
+        } else if c == '\'' {
+            push(parts, "&apos;")
+        } else {
+            push(parts, "{c}")
+        }
+    }
+    join(parts, "")
+}
+
+str_at(xs: vec<str>, i: int) -> str = if i < len(xs) {
+    xs[i]
+} else {
+    ""
+}
+
+int_at(xs: vec<int>, i: int, fallback: int) -> int = if i < len(xs) {
+    xs[i]
+} else {
+    fallback
+}
+
+pub render_junit_report(ids: vec<str>, severities: vec<str>, files: vec<str>, messages: vec<str>) -> str = {
+    n := len(ids)
+    parts := new()
+    push(parts, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    push(parts, "<testsuite name=\"lacan\" tests=\"{n}\" failures=\"{n}\">\n")
+    i mut:= 0
+    while i < n {
+        id := str_at(ids, i)
+        sev := str_at(severities, i)
+        file := str_at(files, i)
+        message := str_at(messages, i)
+        name := xml_escape(id ++ " " ++ message)
+        classname := xml_escape(file)
+        fail := xml_escape(message ++ " (" ++ sev ++ ")")
+        push(parts, "  <testcase classname=\"{classname}\" name=\"{name}\">\n")
+        push(parts, "    <failure message=\"{fail}\"/>\n")
+        push(parts, "  </testcase>\n")
+        i = i + 1
+    }
+    push(parts, "</testsuite>\n")
+    join(parts, "")
+}
+
+pub render_text_report(ids: vec<str>, severities: vec<str>, topics: vec<str>, atlases: vec<str>, files: vec<str>, lines: vec<int>, messages: vec<str>) -> str = {
+    n := len(ids)
+    parts := new()
+    push(parts, "Lacan Scan \u{2014} failed checks: {n}\n")
+    i mut:= 0
+    while i < n {
+        id := str_at(ids, i)
+        message := str_at(messages, i)
+        file := str_at(files, i)
+        line := int_at(lines, i, 1)
+        sev := str_at(severities, i)
+        topic := str_at(topics, i)
+        atlas := str_at(atlases, i)
+        push(parts, "\nCheck: {id}\n\t{message}\n\tFile: {file}:{line}\n\tSeverity: {sev}\n\tTopic: {topic}  ATLAS: {atlas}\n")
+        i = i + 1
+    }
+    join(parts, "")
+}
+
 test "split_csv trims and drops empty parts" = {
     v := split_csv(" AIS008, ,AIS102 ,")
     assert_eq(len(v), 2)
@@ -172,4 +309,44 @@ test "sarif_security_severity scores" = {
     assert_eq(sarif_security_severity("HIGH"), "8.0")
     assert_eq(sarif_security_severity("MEDIUM"), "5.5")
     assert_eq(sarif_security_severity("LOW"), "3.0")
+}
+
+one_int(x: int) -> vec<int> = {
+    out := new()
+    push(out, x + 0)
+    out
+}
+
+test "xml_escape all five entities" = {
+    assert_eq(xml_escape("a<b>&\"c'"), "a&lt;b&gt;&amp;&quot;c&apos;")
+    assert_eq(xml_escape("plain"), "plain")
+}
+
+test "char helpers" = {
+    assert_eq(drop_chars("./x", 2), "x")
+    assert_eq(trim_end_char("a,,", ','), "a")
+    assert_eq(trim_start_char("[[a", '['), "a")
+    assert_eq(drop_chars("ab", 5), "")
+}
+
+test "render_text_report includes check" = {
+    ids := str_vec_push(new(), "AIS008")
+    sevs := str_vec_push(new(), "HIGH")
+    topics := str_vec_push(new(), "1.1")
+    atlases := str_vec_push(new(), "AML.T0011")
+    files := str_vec_push(new(), "a.sh")
+    nums := one_int(3)
+    msgs := str_vec_push(new(), "pipe")
+    out := render_text_report(ids, sevs, topics, atlases, files, nums, msgs)
+    assert_eq(contains(out, "failed checks: 1\n\nCheck: AIS008\n\tpipe\n\tFile: a.sh:3\n\tSeverity: HIGH\n\tTopic: 1.1  ATLAS: AML.T0011\n"), true)
+}
+
+test "render_junit_report escapes" = {
+    ids := str_vec_push(new(), "AIS008")
+    sevs := str_vec_push(new(), "HIGH")
+    files := str_vec_push(new(), "a&b.sh")
+    msgs := str_vec_push(new(), "x<y")
+    out := render_junit_report(ids, sevs, files, msgs)
+    assert_eq(contains(out, "<testcase classname=\"a&amp;b.sh\" name=\"AIS008 x&lt;y\">"), true)
+    assert_eq(contains(out, "<failure message=\"x&lt;y (HIGH)\"/>"), true)
 }

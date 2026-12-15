@@ -1,7 +1,8 @@
 -- Load .lacan.toml suppressions (skip-rules and path ignores).
 
 use finding { Finding, make_finding }
-use lacan_shim { read_text, config_skip_rules, config_ignores }
+use lacan_shim { read_text }
+use text { char_slice, drop_chars, trim_end_char, trim_start_char, listed }
 
 -- path_is_file / path_join / path_parent come from the Crisp 1.11 prelude (std.path).
 -- Crisp 1.11.1+ (#173) lets an explicit `use` shadow the prelude; we still prefer prelude here.
@@ -71,6 +72,178 @@ pub filter_ignored(findings, config_text) -> vec<Finding> = {
     out
 }
 
+-- .lacan.toml parsing (skip-rules and [ignore] path specs), moved from lacan_shim
+-- in v12.1.2. Text is walked through its char vector (Crisp 1.15 chars and char
+-- literals) because Crisp has no string length or open-ended slices.
+
+-- Line text before a # that is outside a double-quoted string.
+strip_toml_comment(line: str) -> str = {
+    cs := chars(line)
+    total := len(cs)
+    in_str mut:= false
+    escaped mut:= false
+    i mut:= 0
+    while i < total {
+        c := cs[i]
+        if escaped {
+            escaped = false
+        } else if c == '\\' && in_str {
+            escaped = true
+        } else if c == '"' {
+            in_str = !in_str
+        } else if c == '#' && !in_str {
+            return char_slice(cs, 0, i)
+        }
+        i = i + 1
+    }
+    "{line}"
+}
+
+-- Value without one pair of matching single or double quotes.
+unquote_toml(s: str) -> str = {
+    t := trim(s)
+    cs := chars(t)
+    n := len(cs)
+    if n >= 2 && (cs[0] == '"' || cs[0] == '\'') && cs[n - 1] == cs[0] {
+        char_slice(cs, 1, n - 1)
+    } else {
+        t
+    }
+}
+
+-- A TOML string list (["a", "b"]) or a comma-separated string ("a, b").
+parse_toml_strings(raw_value: str) -> vec<str> = {
+    raw := trim(trim_end_char(trim(raw_value), ','))
+    out := new()
+    if starts_with(raw, "[") {
+        inner := trim(trim_end_char(trim_start_char(raw, '['), ']'))
+        if inner != "" {
+            for part in split(inner, ",") {
+                item := unquote_toml(trim(part))
+                if item != "" {
+                    push(out, "{item}")
+                }
+            }
+        }
+    } else {
+        for part in split(unquote_toml(raw), ",") {
+            item := trim(part)
+            if item != "" {
+                push(out, "{item}")
+            }
+        }
+    }
+    out
+}
+
+-- spec with every leading "./" removed.
+trim_dot_slash(spec: str) -> str = {
+    s mut:= "{spec}"
+    while starts_with(s, "./") {
+        s = drop_chars(s, 2)
+    }
+    s
+}
+
+-- Path spec: exact suffix, dir/, dir/**, *.ext, or *.
+pub path_matches_spec(path_in: str, spec_in: str) -> bool = {
+    path := replace(path_in, "\\", "/")
+    spec := replace(trim_dot_slash(trim(spec_in)), "\\", "/")
+    if spec == "" {
+        return false
+    }
+    if spec == "*" || spec == "**" {
+        return true
+    }
+    if starts_with(spec, "*.") {
+        ext := drop_chars(spec, 2)
+        if !contains(ext, "*") && !contains(ext, "/") {
+            return ends_with(path, "." ++ ext)
+        }
+    }
+    is_dir_spec := ends_with(spec, "/**") || ends_with(spec, "/")
+    if is_dir_spec {
+        base := if ends_with(spec, "/**") {
+            cs := chars(spec)
+            n := len(cs)
+            char_slice(cs, 0, n - 3)
+        } else {
+            "{spec}"
+        }
+        prefix := trim_end_char(base, '/')
+        path == prefix || starts_with(path, prefix ++ "/") || contains(path, "/" ++ prefix ++ "/") || ends_with(path, "/" ++ prefix)
+    } else {
+        path == spec || ends_with(path, "/" ++ spec)
+    }
+}
+
+-- Text without a leading UTF-8 byte order mark.
+config_body(text: str) -> str = if starts_with(text, "\u{feff}") {
+    drop_chars(text, 1)
+} else {
+    "{text}"
+}
+
+-- Rule ids listed in skip-rules / skip_rules (outside [ignore]).
+pub config_skip_rules(text: str) -> vec<str> = {
+    rules := new()
+    in_ignore mut:= false
+    for raw_line in lines(config_body(text)) {
+        line := trim(strip_toml_comment(raw_line))
+        if line != "" {
+            if starts_with(line, "[") {
+                in_ignore = eq_ignore_case(line, "[ignore]")
+            } else if !in_ignore {
+                -- "skip-rules" and "skip_rules" are both 10 characters long.
+                if starts_with(line, "skip-rules") || starts_with(line, "skip_rules") {
+                    value := trim(trim_start_char(trim(drop_chars(line, 10)), '='))
+                    for rule in parse_toml_strings(value) {
+                        if !listed(rules, rule) {
+                            push(rules, "{rule}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    rules
+}
+
+-- True when [ignore] lists this rule (or *) for a matching path spec.
+pub config_ignores(text: str, rule_id: str, path: str) -> bool = {
+    in_ignore mut:= false
+    for raw_line in lines(config_body(text)) {
+        line := trim(strip_toml_comment(raw_line))
+        if line != "" {
+            if starts_with(line, "[") {
+                in_ignore = eq_ignore_case(line, "[ignore]")
+            } else if in_ignore {
+                cs := chars(line)
+                total := len(cs)
+                eq mut:= 0 - 1
+                i mut:= 0
+                while i < total && eq < 0 {
+                    if cs[i] == '=' {
+                        eq = i
+                    }
+                    i = i + 1
+                }
+                if eq >= 0 {
+                    key := unquote_toml(char_slice(cs, 0, eq))
+                    if key == rule_id || key == "*" {
+                        for spec in parse_toml_strings(char_slice(cs, eq + 1, total)) {
+                            if path_matches_spec(path, spec) {
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 test "union_strs unique" = {
     a := config_skip_rules("skip-rules = AIS008\n")
     b := config_skip_rules("skip-rules = AIS008,AIS102\n")
@@ -101,4 +274,42 @@ test "config_ignores language globs" = {
     assert_eq(config_ignores(cfg, "AIS008", "src/app.ts"), true)
     assert_eq(config_ignores(cfg, "AIS008", "scripts/setup.sh"), true)
     assert_eq(config_ignores(cfg, "AIS008", "src/main.go"), false)
+}
+
+test "config_skip_rules list and csv forms" = {
+    list := config_skip_rules("skip-rules = [\"AIS102\", \"AIS105\"]\n")
+    assert_eq(len(list), 2)
+    assert_eq(list[0], "AIS102")
+    assert_eq(list[1], "AIS105")
+    csv := config_skip_rules("skip_rules = \"AIS008, AIS203\"\n")
+    assert_eq(len(csv), 2)
+    assert_eq(csv[1], "AIS203")
+    assert_eq(len(config_skip_rules("# comment only\n")), 0)
+    assert_eq(len(config_skip_rules("\u{feff}skip-rules = AIS008 # why\n[ignore]\nskip-rules = AIS102\n")), 1)
+}
+
+test "config_ignores globs, dirs and wildcard rule" = {
+    cfg := "[ignore]\nAIS008 = [\"setup.sh\", \"scripts/\"]\nAIS203 = \"*.md\"\n* = [\"vendor/\"]\n"
+    assert_eq(config_ignores(cfg, "AIS008", "fixtures/x/setup.sh"), true)
+    assert_eq(config_ignores(cfg, "AIS008", "repo/scripts/bootstrap.sh"), true)
+    assert_eq(config_ignores(cfg, "AIS008", "repo/src/main.rs"), false)
+    assert_eq(config_ignores(cfg, "AIS203", "docs/ROADMAP.md"), true)
+    assert_eq(config_ignores(cfg, "AIS203", "src/main.rs"), false)
+    assert_eq(config_ignores(cfg, "AIS102", "vendor/pkg/a.py"), true)
+    assert_eq(config_ignores(cfg, "AIS102", "src/a.py"), false)
+}
+
+test "path_matches_spec forms" = {
+    assert_eq(path_matches_spec("src/main.rs", "*.rs"), true)
+    assert_eq(path_matches_spec("src/main.rs", "*.py"), false)
+    assert_eq(path_matches_spec("a/build/x.js", "build/**"), true)
+    assert_eq(path_matches_spec("build", "./build/"), true)
+    assert_eq(path_matches_spec("x", ""), false)
+    assert_eq(path_matches_spec("x", "**"), true)
+}
+
+test "strip_toml_comment keeps hash inside quotes" = {
+    assert_eq(strip_toml_comment("a = \"x#y\" # c"), "a = \"x#y\" ")
+    assert_eq(unquote_toml(" 'a' "), "a")
+    assert_eq(unquote_toml("\"a'"), "\"a'")
 }
