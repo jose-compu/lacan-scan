@@ -93,8 +93,10 @@ jobs:
       - name: Install Crisp 1.15.0
         run: |
           set -euo pipefail
-          if ! command -v crisp >/dev/null 2>&1 || ! crisp --version | grep -q '1\.11\.1'; then
-            cargo install crisp-lang --locked --version 1.15.0 --force
+          if ! command -v crisp >/dev/null 2>&1 || ! crisp --version | grep -q '1\.15\.0'; then
+            # crisp-lang 1.15.0 uses if-let guards, so it needs Rust 1.95 to build.
+            rustup toolchain install 1.95.0 --profile minimal
+            cargo +1.95.0 install crisp-lang --locked --version 1.15.0 --force
           fi
       - name: Release build of main
         run: |

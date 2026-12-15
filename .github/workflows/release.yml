@@ -37,7 +37,9 @@ jobs:
         run: |
           set -euo pipefail
           rustc --version
-          cargo install crisp-lang --locked --version 1.15.0
+          # crisp-lang 1.15.0 uses if-let guards, so it needs Rust 1.95 to build.
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 install crisp-lang --locked --version 1.15.0
       - name: Install aarch64 Linux linker
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: |
@@ -122,7 +124,7 @@ jobs:
             - Command-line arguments, exit codes, stderr output, the version string, and file name and extension helpers now come from the Crisp 1.15 standard library.
             - Four unused Rust helpers were removed.
 
-            Rule ids, severities, messages, line numbers, exit codes, and the CLI, JSON, SARIF, and JUnit reports are byte for byte the same as v12.1.1 on every fixture. Building from source now needs Crisp 1.15.0 or later (`cargo install crisp-lang --locked`).
+            Rule ids, severities, messages, line numbers, exit codes, and the CLI, JSON, SARIF, and JUnit reports are byte for byte the same as v12.1.1 on every fixture. Building from source now needs Crisp 1.15.0 or later (`cargo install crisp-lang --locked`). Crisp 1.15.0 itself needs Rust 1.95 or later to install.
 
             Thanks to @Aadithya-kl and everyone who reports false positives. No outside pull requests landed since v12.1.1.
 
@@ -173,7 +175,9 @@ jobs:
         run: |
           set -euo pipefail
           rustc --version
-          cargo install crisp-lang --locked --version 1.15.0
+          # crisp-lang 1.15.0 uses if-let guards, so it needs Rust 1.95 to build.
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 install crisp-lang --locked --version 1.15.0
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates_io_auth
       - name: Publish lacan-scan to crates.io

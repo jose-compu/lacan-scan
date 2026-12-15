@@ -94,7 +94,7 @@ The [GitHub Release](https://github.com/jose-compu/lacan-scan/releases) binary a
 **From source**
 
 ```bash
-cargo install crisp-lang --locked   # 1.15.0+
+cargo install crisp-lang --locked   # 1.15.0+, needs Rust 1.95+
 git clone https://github.com/jose-compu/lacan-scan.git
 cd lacan-scan
 ./scripts/build.sh
@@ -246,7 +246,7 @@ More of the scanner moved from the Rust shim (`lacan_shim`) into Crisp: about 37
 - Command-line arguments, exit codes, stderr output, the version string, and file name and extension helpers now come from the Crisp 1.15 standard library.
 - Four unused Rust helpers were removed.
 
-Rule ids, severities, messages, line numbers, exit codes, and the CLI, JSON, SARIF, and JUnit reports are byte for byte the same as v12.1.1 on every fixture. Building from source now needs Crisp 1.15.0 or later (`cargo install crisp-lang --locked`).
+Rule ids, severities, messages, line numbers, exit codes, and the CLI, JSON, SARIF, and JUnit reports are byte for byte the same as v12.1.1 on every fixture. Building from source now needs Crisp 1.15.0 or later (`cargo install crisp-lang --locked`). Crisp 1.15.0 itself needs Rust 1.95 or later to install.
 
 Thanks to @Aadithya-kl and everyone who reports false positives. No outside pull requests landed since v12.1.1.
 
