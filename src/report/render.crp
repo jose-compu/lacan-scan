@@ -1,12 +1,23 @@
--- Reports: JSON/SARIF via Crisp json literals and shim json helpers; text and
--- JUnit reports are rendered in Crisp (src/text.crp).
+-- Reports: JSON, SARIF, text and JUnit reports are rendered in Crisp
+-- (src/report/jsonout.crp and src/text.crp).
 
 use finding { Severity, make_finding, severity_name, singleton_finding }
-use lacan_shim {
-    json_empty_array, json_push, json_pretty, json_string, json_set,
-    json_object_str, sarif_fingerprints, write_file
+use lacan_shim { sarif_fingerprints }
+use text { str_vec_push, sarif_security_severity, render_text_report, render_junit_report, write_file }
+use rules { rule_help_uri, rule_short_description, rule_full_description }
+use report.jsonout { render_json_text, render_json_stats_text, render_sarif_text }
+
+sarif_level(sev_name: str) -> str = {
+    if sev_name == "CRITICAL" || sev_name == "HIGH" {
+        "error"
+    } else if sev_name == "MEDIUM" {
+        "warning"
+    } else {
+        "note"
+    }
 }
-use text { str_vec_push, sarif_security_severity, render_text_report, render_junit_report }
+
+empty_rule_strs() -> vec<str> = new()
 
 report_mentions(hay: str, needle: str) = contains(hay, needle)
 
@@ -61,52 +72,12 @@ pub render_junit(findings) = {
     render_junit_report(c.ids, c.severities, c.files, c.messages)
 }
 
-finding_json(f) -> json = {
-    check_id: f.id,
-    severity: severity_name(f.severity),
-    topic: f.topic,
-    atlas: f.atlas,
-    file: f.file,
-    start_line: f.line,
-    message: f.message,
-}
-
--- The JSON document both renderers share; only the summary differs between them.
-report_json(findings, version: str, summary: json) = {
-    checks mut:= json_empty_array()
-    i mut:= 0
-    while i < len(findings) {
-        checks = json_push(checks, finding_json(findings[i]))
-        i = i + 1
-    }
-    doc := {
-        tool: "lacan",
-        version: version,
-        results: { failed_checks: checks },
-        summary: summary,
-    }
-    json_pretty(doc)
-}
-
-summary_json(failed: int) -> json = { failed: failed }
-
-summary_json_with_stats(failed: int, files_scanned: int, rules_skipped: int, ignored: int) -> json = {
-    failed: failed,
-    files_scanned: files_scanned,
-    rules_skipped: rules_skipped,
-    ignored: ignored,
-}
-
-pub render_json(findings, version) = {
-    n := len(findings)
-    report_json(findings, version, summary_json(n))
-}
+pub render_json(findings, version) = render_json_text(findings, version)
 
 -- Same document as render_json, plus how much was scanned, so a clean report can be told apart
 -- from a scan that matched nothing.
 pub render_json_with_stats(findings, version, files_scanned, rules_skipped, ignored) = {
-    n := len(findings)
-    report_json(findings, version, summary_json_with_stats(n, files_scanned, rules_skipped, ignored))
+    render_json_stats_text(findings, version, files_scanned, rules_skipped, ignored)
 }
 
 plural(n, one, many) = if n == 1 { "{n} {one}" } else { "{n} {many}" }
@@ -127,86 +98,19 @@ pub render_scan_summary(files_scanned, rules_skipped, ignored) = {
     }
 }
 
-sarif_level(sev_name) = {
-    if sev_name == "CRITICAL" || sev_name == "HIGH" {
-        "error"
-    } else if sev_name == "MEDIUM" {
-        "warning"
-    } else {
-        "note"
-    }
-}
-
-rule_properties(f) -> json = {
-    props := { topic: f.topic, atlas: f.atlas, tags: ["security"] }
-    -- `security-severity` is not a Crisp identifier; set via shim. GitHub sorts alerts by it.
-    json_set(props, "security-severity", json_string(sarif_security_severity(severity_name(f.severity))))
-}
-
-rule_json(f) -> json = {
-    id: f.id,
-    shortDescription: { text: f.message },
-    fullDescription: { text: f.message },
-    defaultConfiguration: { level: sarif_level(severity_name(f.severity)) },
-    helpUri: "https://github.com/jose-compu/lacan-scan",
-    properties: rule_properties(f),
-}
-
--- `fp` hashes rule id, path and the matched line text (not the line number),
--- so moving code does not reopen a code-scanning alert.
-result_json(f, fp: str) -> json = {
-    line mut:= f.line
-    if line < 1 {
-        line = 1
-    }
-    {
-        ruleId: f.id,
-        level: sarif_level(severity_name(f.severity)),
-        message: { text: f.message },
-        locations: [{
-            physicalLocation: {
-                artifactLocation: { uri: f.file },
-                region: { startLine: line },
-            },
-        }],
-        partialFingerprints: json_object_str("lacanFingerprint/v1", fp),
-    }
-}
-
 pub render_sarif(findings, version) = {
-    c := flatten(findings)
-    fps := sarif_fingerprints(c.ids, c.files, c.lines)
-    seen mut:= new()
-    rules mut:= json_empty_array()
-    results mut:= json_empty_array()
+    uris := empty_rule_strs()
+    shorts := empty_rule_strs()
+    fulls := empty_rule_strs()
     i mut:= 0
     while i < len(findings) {
         f := findings[i]
-        if !(f.id in seen) {
-            seen = str_vec_push(seen, f.id)
-            rules = json_push(rules, rule_json(f))
-        }
-        results = json_push(results, result_json(f, fps[i]))
+        push(uris, rule_help_uri(f.id))
+        push(shorts, rule_short_description(f.id))
+        push(fulls, rule_full_description(f.id))
         i = i + 1
     }
-    doc mut:= {
-        version: "2.1.0",
-        runs: [{
-            tool: {
-                driver: {
-                    name: "lacan",
-                    version: version,
-                    informationUri: "https://github.com/jose-compu/lacan-scan",
-                    rules: rules,
-                },
-            },
-            results: results,
-        }],
-    }
-    -- `$schema` is not a Crisp identifier; set via shim.
-    schema := json_string("https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json")
-    doc = json_set(doc, "$schema", schema)
-    json_pretty(doc)
+    render_sarif_text(findings, version, uris, shorts, fulls)
 }
 
 sample_finding() = {

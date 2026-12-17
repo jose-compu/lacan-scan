@@ -1,0 +1,36 @@
+# Example workflow: Lacan Scan with the job summary and inline annotations
+# (both on by default since v12.2.0). The scan step needs no token.
+#
+# Job summary: counts by severity and a table of the top findings on the
+# workflow run page. Annotations: findings shown inline on the pull request
+# and in the run log. Both work on private repositories without GitHub Code
+# Security. Set `summary: "false"` or `annotations: "false"` to turn them off.
+
+name: lacan reporting
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: jose-compu/lacan-scan@v12
+        with:
+          path: .
+          fail-on: HIGH
+          output: sarif,cli
+          sarif-file: lacan.sarif
+          version: "12"
+          summary: "true"
+          annotations: "true"
+          annotation-limit: "10"
+          dedup: "true"

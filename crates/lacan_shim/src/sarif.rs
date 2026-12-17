@@ -84,13 +84,6 @@ pub fn sarif_fingerprints(ids: &[String], files: &[String], lines: &[i64]) -> Ve
     out
 }
 
-/// `{ key: val }` for a key that is not a Crisp identifier (`lacanFingerprint/v1`).
-pub fn json_object_str(key: &str, val: &str) -> serde_json::Value {
-    let mut map = serde_json::Map::new();
-    map.insert(key.to_string(), serde_json::Value::String(val.to_string()));
-    serde_json::Value::Object(map)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,9 +168,4 @@ mod tests {
         assert_ne!(fps[0], fps[1]);
     }
 
-    #[test]
-    fn json_object_str_allows_any_key() {
-        let o = json_object_str("lacanFingerprint/v1", "ab");
-        assert_eq!(o["lacanFingerprint/v1"], "ab");
-    }
 }

@@ -7,7 +7,8 @@
 -- launch an agent with the same switches off are reported as experimental.
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { read_text, approval_line, approval_detail }
+use lacan_shim { approval_line, approval_detail }
+use text { read_text }
 
 one_finding(id, severity, path, text, message) -> vec<Finding> = {
     out := new()

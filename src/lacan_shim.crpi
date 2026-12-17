@@ -2,27 +2,12 @@
 
 extern rust lacan_shim {
     discover(root: str, excludes: vec<str>) -> vec<str>
-    read_text(path: str, max_bytes: int) -> str
-    file_len(path: str) -> int
     re_is_match(pattern: str, text: str) -> bool
     re_find_line(pattern: str, text: str) -> int
-    line_is_hidden_markup(text: str, line: int) -> bool
     find_invisible_line(text: str) -> int
     find_invisible_line_in(path: str, text: str) -> int
-    pipe_line_trusted(line: str) -> bool
-    pipe_line_doc_installer(line: str) -> bool
     pipe_line_regex_def(line: str) -> bool
     decode_hidden_payloads(text: str) -> vec<str>
-    json_escape(s: str) -> str
-    xml_escape(s: str) -> str
-    write_file(path: str, contents: str) -> bool
-    json_empty_array() -> json
-    json_push(arr: json, item: json) -> json
-    json_len(v: json) -> int
-    json_pretty(v: json) -> str
-    json_string(s: str) -> json
-    json_set(obj: json, key: str, val: json) -> json
-    json_object_str(key: str, val: str) -> json
     sarif_fingerprints(ids: vec<str>, files: vec<str>, lines: vec<int>) -> vec<str>
     git_changed_files(root: str, base: str) -> vec<str>
     git_is_repo(root: str) -> bool

@@ -6,7 +6,8 @@
 -- the line of an instruction aimed at the model. Test files are out of scope.
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { read_text, tool_conceal_line, tool_secret_read_line, tool_shadow_line }
+use lacan_shim { tool_conceal_line, tool_secret_read_line, tool_shadow_line }
+use text { read_text }
 
 one_finding(id, severity, line, path, message) -> vec<Finding> = {
     out := new()

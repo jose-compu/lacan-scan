@@ -18,14 +18,14 @@ use detect.iac { scan_iac, scan_infra }
 use report.render {
     render_text, render_json, render_json_with_stats, render_sarif, render_junit, render_scan_summary
 }
+use report.dedup { collapse_findings }
+use report.jsonout { char_code_of }
+use report.github { render_github_summary, render_github_annotations }
 use config { resolve_config_text, union_strs, filter_ignored, config_skip_rules }
-use lacan_shim {
-    read_text, write_file, git_changed_files, git_is_repo
-}
+use lacan_shim { git_changed_files, git_is_repo }
 use text {
     split_csv, str_vec_push, filter_paths, cli_args, process_exit, print_line,
-    eprint_line, tool_version
-}
+    eprint_line, tool_version, read_text, write_file }
 
 type ScanOpts = {
     path: str
@@ -43,6 +43,12 @@ type ScanOpts = {
     want_version: bool
     config_path: str
     no_config: bool
+    dedup: bool
+    github_summary: str
+    annotations: bool
+    annotation_limit: int
+    fail_on_name: str
+    summary_sarif: str
 }
 
 default_outputs() -> vec<str> = {
@@ -69,6 +75,11 @@ print_help() = {
     print_line("  --skip-rules LIST     rule ids to skip")
     print_line("  --config PATH         suppression file (default .lacan.toml or lacan.toml)")
     print_line("  --no-config           do not load a suppression file")
+    print_line("  --github-summary PATH write a Markdown job summary (GitHub step summary) to PATH")
+    print_line("  --annotations         print GitHub workflow command annotations for findings")
+    print_line("  --annotation-limit N  maximum annotations per run (default 10)")
+    print_line("  --summary-sarif PATH  SARIF path named in the job summary")
+    print_line("  --no-dedup            keep duplicate findings (same-line repeats, versioned docs copies)")
     print_line("  --soft-fail           report findings but exit 0")
     print_line("  --changed-only [REF]  scan only files changed vs REF (default HEAD~1; git repo required)")
     print_line("  --version, -V")
@@ -96,6 +107,12 @@ parse_args(argv: vec<str>) = {
     want_version mut:= false
     config_path mut:= ""
     no_config mut:= false
+    dedup mut:= true
+    github_summary mut:= ""
+    annotations mut:= false
+    annotation_limit mut:= 10
+    fail_on_name mut:= "HIGH"
+    summary_sarif mut:= ""
     positional mut:= 0
     i mut:= 0
     n := len(argv)
@@ -111,6 +128,7 @@ parse_args(argv: vec<str>) = {
             i = i + 1
             if i < n {
                 fail_on = parse_severity(argv[i])
+                fail_on_name = to_upper(argv[i])
             }
         } else if a == "--output" {
             i = i + 1
@@ -149,6 +167,27 @@ parse_args(argv: vec<str>) = {
             }
         } else if a == "--no-config" {
             no_config = true
+        } else if a == "--no-dedup" {
+            dedup = false
+        } else if a == "--dedup" {
+            dedup = true
+        } else if a == "--github-summary" {
+            i = i + 1
+            if i < n {
+                github_summary = argv[i]
+            }
+        } else if a == "--annotations" {
+            annotations = true
+        } else if a == "--annotation-limit" {
+            i = i + 1
+            if i < n {
+                annotation_limit = parse_limit(argv[i])
+            }
+        } else if a == "--summary-sarif" {
+            i = i + 1
+            if i < n {
+                summary_sarif = argv[i]
+            }
         } else if a == "--soft-fail" {
             soft_fail = true
         } else if a == "--changed-only" {
@@ -184,6 +223,12 @@ parse_args(argv: vec<str>) = {
         want_version: want_version
         config_path: config_path
         no_config: no_config
+        dedup: dedup
+        github_summary: github_summary
+        annotations: annotations
+        annotation_limit: annotation_limit
+        fail_on_name: fail_on_name
+        summary_sarif: summary_sarif
     }
 }
 
@@ -293,9 +338,10 @@ scan_path_with_stats(opts) -> ScanResult = {
     }
     found := len(findings)
     kept := filter_ignored(findings, cfg)
+    collapsed := collapse_findings(kept, opts.dedup)
     ScanResult {
         ignored: found - len(kept)
-        findings: kept
+        findings: collapsed
         files_scanned: len(files)
         rules_skipped: len(skip)
     }
@@ -348,6 +394,83 @@ emit_reports(result, opts) = {
     }
 }
 
+-- Non-negative integer from text; anything else gives the default of 10.
+parse_limit(s: str) -> int = {
+    n mut:= 0
+    seen mut:= false
+    ok mut:= true
+    for c in chars(s) {
+        d := match "{c}" {
+            "0" -> 0
+            "1" -> 1
+            "2" -> 2
+            "3" -> 3
+            "4" -> 4
+            "5" -> 5
+            "6" -> 6
+            "7" -> 7
+            "8" -> 8
+            "9" -> 9
+            _ -> 0 - 1
+        }
+        if d < 0 {
+            ok = false
+        } else {
+            n = n * 10 + d
+            seen = true
+        }
+    }
+    if ok && seen && n <= 1000 {
+        n
+    } else {
+        10
+    }
+}
+
+repo_is_safe(repo: str) -> bool = {
+    ok mut:= true
+    for c in chars(repo) {
+        k := char_code_of(c)
+        alnum := (k >= 48 && k <= 57) || (k >= 65 && k <= 90) || (k >= 97 && k <= 122)
+        good := alnum || c == '-' || c == '_' || c == '.' || c == '/'
+        if !good {
+            ok = false
+        }
+    }
+    ok
+}
+
+digits_only(s: str) -> str = {
+    ok := s != ""
+    for c in chars(s) {
+        if !(c >= '0' && c <= '9') {
+            return ""
+        }
+    }
+    if ok { "{s}" } else { "" }
+}
+
+env_text(name: str) -> str = env_or(name, "") ++ ""
+
+emit_github(result, opts) = {
+    if opts.annotations {
+        print_line(render_github_annotations(result.findings, opts.fail_on_name, opts.annotation_limit))
+    }
+    if opts.github_summary != "" {
+        repo := env_text("GITHUB_REPOSITORY")
+        run_id := env_text("GITHUB_RUN_ID")
+        safe_repo := if repo_is_safe(repo) { repo } else { "" }
+        scan_line := render_scan_summary(result.files_scanned, result.rules_skipped, result.ignored)
+        sarif := if opts.summary_sarif != "" { opts.summary_sarif } else { "" }
+        body := render_github_summary(result.findings, tool_version(), scan_line, opts.fail_on_name, sarif, safe_repo, digits_only(run_id))
+        previous := if path_is_file(opts.github_summary) { read_text(opts.github_summary, 0) } else { "" }
+        ok := write_file(opts.github_summary, previous ++ body)
+        if !ok {
+            eprint_line("failed to write " ++ opts.github_summary)
+        }
+    }
+}
+
 pub main() = {
     argv := cli_args()
     opts := parse_args(argv)
@@ -365,6 +488,7 @@ pub main() = {
         eprint_line(empty_scan_warning(opts))
     }
     emit_reports(result, opts)
+    emit_github(result, opts)
 
     failing := count_exit_failing(result.findings, opts.fail_on)
     if failing > 0 && !opts.soft_fail {
@@ -402,6 +526,12 @@ default_scan_opts(path) = {
         want_version: false
         config_path: ""
         no_config: false
+        dedup: true
+        github_summary: ""
+        annotations: false
+        annotation_limit: 10
+        fail_on_name: "HIGH"
+        summary_sarif: ""
     }
 }
 

@@ -50,6 +50,22 @@ inputs:
     description: Extra CLI arguments appended to `lacan scan` (trusted input; restricted character set)
     required: false
     default: ""
+  summary:
+    description: Write a Markdown job summary (counts by severity, top findings, SARIF link) to the workflow run summary
+    required: false
+    default: "true"
+  annotations:
+    description: Emit inline annotations (::error, ::warning, ::notice) for findings
+    required: false
+    default: "true"
+  annotation-limit:
+    description: Maximum number of annotations per run (0 to 1000); extra findings get one overflow note
+    required: false
+    default: "10"
+  dedup:
+    description: Collapse duplicate findings (same-line repeats and versioned documentation copies)
+    required: false
+    default: "true"
   github-token:
     description: Token for downloading the release binary (defaults to github.token)
     required: false
@@ -155,6 +171,10 @@ runs:
         INPUT_CHANGED_ONLY: ${{ inputs.changed-only }}
         INPUT_CHANGED_BASE: ${{ inputs.changed-base }}
         INPUT_ARGS: ${{ inputs.args }}
+        INPUT_SUMMARY: ${{ inputs.summary }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+        INPUT_ANNOTATION_LIMIT: ${{ inputs.annotation-limit }}
+        INPUT_DEDUP: ${{ inputs.dedup }}
       run: |
         set -euo pipefail
 
@@ -168,6 +188,10 @@ runs:
         changed_only="${INPUT_CHANGED_ONLY}"
         changed_base="${INPUT_CHANGED_BASE}"
         args="${INPUT_ARGS}"
+        summary="${INPUT_SUMMARY}"
+        annotations="${INPUT_ANNOTATIONS}"
+        annotation_limit="${INPUT_ANNOTATION_LIMIT}"
+        dedup="${INPUT_DEDUP}"
 
         _matches() {
           printf '%s\n' "$1" | grep -Eq "$2"
@@ -205,6 +229,16 @@ runs:
           echo "invalid changed-base input" >&2
           exit 1
         fi
+        for flag in "$summary" "$annotations" "$dedup"; do
+          if ! _matches "$flag" '^(true|false)$'; then
+            echo "invalid summary, annotations or dedup input (expected true|false)" >&2
+            exit 1
+          fi
+        done
+        if ! _matches "$annotation_limit" '^[0-9]{1,4}$' || [ "$annotation_limit" -gt 1000 ]; then
+          echo "invalid annotation-limit input (expected 0 to 1000)" >&2
+          exit 1
+        fi
         if [ -n "$args" ] && ! _matches "$args" '^[-A-Za-z0-9_./=,:@+ ]+$'; then
           echo "invalid args input (forbidden characters)" >&2
           exit 1
@@ -240,6 +274,18 @@ runs:
           # shellcheck disable=SC2206
           extra=( $args )
           cmd+=("${extra[@]}")
+        fi
+        if [ "$dedup" = "false" ]; then
+          cmd+=(--no-dedup)
+        fi
+        if [ "$annotations" = "true" ]; then
+          cmd+=(--annotations --annotation-limit "$annotation_limit")
+        fi
+        if [ "$summary" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cmd+=(--github-summary "$GITHUB_STEP_SUMMARY")
+          case ",${output}," in
+            *,sarif,*) cmd+=(--summary-sarif "$sarif_file") ;;
+          esac
         fi
 
         set +e

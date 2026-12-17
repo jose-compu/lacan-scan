@@ -11,7 +11,8 @@
 -- script (AIS002 run form; the AI-step form stays in detect/agent).
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { read_text, ci_line, ci_detail }
+use lacan_shim { ci_line, ci_detail }
+use text { read_text }
 
 rule_finding(id, severity, topic, atlas, path, text, message) -> vec<Finding> = {
     out := new()
