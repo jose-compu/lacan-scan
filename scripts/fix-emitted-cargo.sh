@@ -188,6 +188,10 @@ for p in sorted(src.rglob("*.rs")):
 
 PY
   if grep -rn 'CrispError' "$src_dir" --include='*.rs' | grep -v "^$src_dir/main.rs" | grep -q .; then
-    sed -i 's/^enum CrispError {/pub enum CrispError {/' "$src_dir/main.rs"
+    python3 - "$src_dir/main.rs" <<'PYEOF'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text(p.read_text().replace("\nenum CrispError {", "\npub enum CrispError {", 1))
+PYEOF
   fi
 fi
