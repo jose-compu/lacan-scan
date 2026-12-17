@@ -146,7 +146,14 @@ jobs:
           set -euo pipefail
           echo "== crisp test =="
           # Crisp prints the summary on stderr; merge streams for the log file.
-          crisp test . 2>&1 | tee /tmp/crisp-test.out
+          # `crisp test` emits the test build itself, so apply the emitted-code
+          # fixes and run the tests with cargo when the direct run cannot compile.
+          if crisp test . 2>&1 | tee /tmp/crisp-test.out; then
+            exit 0
+          fi
+          chmod +x scripts/fix-emitted-cargo.sh
+          ./scripts/fix-emitted-cargo.sh
+          cargo test --manifest-path target/rust/Cargo.toml 2>&1 | tee /tmp/crisp-test.out
           exit "${PIPESTATUS[0]}"
 
       - name: lacan_shim cargo test
@@ -171,7 +178,7 @@ jobs:
           echo "rustc warning lines: ${warn_count}"
           test "$warn_count" -eq 0
           test -x target/rust/target/debug/lacan
-          ./target/rust/target/debug/lacan --version | grep -F 'lacan 12.1.2'
+          ./target/rust/target/debug/lacan --version | grep -F 'lacan 12.2.0'
           grep -F 'name = "lacan-scan"' target/rust/Cargo.toml
           grep -A1 '\[\[bin\]\]' target/rust/Cargo.toml | grep -F 'name = "lacan"'
 

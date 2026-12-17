@@ -113,20 +113,20 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 12.1.2
+            ## 12.2.0
 
-            Maintenance patch with no change in findings. Lacan Scan is written in Crisp/Rust, and this release builds with Crisp 1.15.0 (up from 1.14.0).
+            GitHub reporting. No new rules and no new blocking rules.
 
-            More of the scanner moved from the Rust shim (`lacan_shim`) into Crisp: about 370 lines of Rust are gone.
+            - **Job summary (#142).** The Action writes a Markdown summary to the workflow run page: counts by severity, the fail threshold, a table of the top 25 findings, and links to the SARIF file, code scanning and the run. It works on private repositories without GitHub Code Security. On by default; set `summary: "false"` to turn it off.
+            - **Inline annotations (#142).** The Action prints `::error`, `::warning` and `::notice` annotations with file, line and rule, so findings show on the pull request and in the log. At most 10 annotations per run by default (`annotation-limit`, 0 to 1000); the rest get one overflow note. On by default; set `annotations: "false"` to turn it off.
+            - **Hostile pull requests.** Finding text comes from scanned files, so it is escaped for workflow commands and Markdown: `%`, line breaks, `,` and `:` in properties, table pipes, backticks and HTML. The scan step still holds no token and uses no network.
+            - **SARIF rule help (#143).** Each rule in the SARIF `tool.driver.rules` list now has a `helpUri` pointing to its anchor on lacanscan.dev (`https://lacanscan.dev/#rule-AIS008` and so on), a one-line `shortDescription` and a `fullDescription`. Fingerprints (`lacanFingerprint/v1`) and `security-severity` are unchanged.
+            - **Duplicate findings (#114).** Exact repeats (same rule, file, line and message) are reported once. Copies of the same finding in versioned documentation trees (`versioned_docs/`, `versions/`, `_versions/`) are folded into the live copy, or the first copy when there is no live one, and the kept finding says `(+N identical copies)`. The messages of `AIS101`, `AIS103` and `AIS008` now name what matched: the code points (`U+200B`), the control token itself, or the pipe target and URL host. Collapsing never removes the last copy of a finding, so pass or fail at a given `--fail-on` does not change, but finding counts can go down. Findings that are not collapsed keep their fingerprint. Set `dedup: "false"` in the Action or pass `--no-dedup` to list every copy as v12.1 did; matched text is still named.
+            - **More Crisp.** The JSON and SARIF writers, `read_text`, `write_file`, `file_len`, the HTML hidden markup check and the trusted installer checks for `AIS008` moved from the Rust shim to Crisp. The Rust shim lost 249 lines. Builds still use Crisp 1.15.0.
 
-            - `.lacan.toml` parsing is now Crisp (`src/config.crp`): `skip-rules`, `[ignore]` path specs, comments, quoting, and the byte order mark, using the new Crisp 1.15 characters and char literals.
-            - The CLI text report and the JUnit report, with their XML escaping, are now Crisp.
-            - Command-line arguments, exit codes, stderr output, the version string, and file name and extension helpers now come from the Crisp 1.15 standard library.
-            - Four unused Rust helpers were removed.
+            CLI flags added: `--github-summary PATH`, `--annotations`, `--annotation-limit N`, `--summary-sarif PATH`, `--no-dedup`. See [examples/github-reporting.yml](https://github.com/jose-compu/lacan-scan/blob/v12.2.0/examples/github-reporting.yml).
 
-            Rule ids, severities, messages, line numbers, exit codes, and the CLI, JSON, SARIF, and JUnit reports are byte for byte the same as v12.1.1 on every fixture. Building from source now needs Crisp 1.15.0 or later (`cargo install crisp-lang --locked`). Crisp 1.15.0 itself needs Rust 1.95 or later to install.
-
-            Thanks to @Aadithya-kl and everyone who reports false positives. No outside pull requests landed since v12.1.1.
+            Thanks to everyone who reported duplicate findings and asked for clearer GitHub output.
 
             ## GitHub Action
             ```yaml
@@ -141,7 +141,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.1.2"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.2.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:

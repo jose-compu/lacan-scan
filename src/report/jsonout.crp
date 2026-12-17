@@ -1,0 +1,316 @@
+-- JSON and SARIF documents written as text in Crisp (moved from the shim json
+-- helpers in v12.2.0). The layout matches serde_json::to_string_pretty: two
+-- space indent, object keys in sorted order, no trailing newline.
+
+use finding { severity_name, is_experimental }
+use text { sarif_security_severity, str_vec_push }
+use lacan_shim { sarif_fingerprints }
+
+hex_digit(n: int) -> str = match n {
+    0 -> "0"
+    1 -> "1"
+    2 -> "2"
+    3 -> "3"
+    4 -> "4"
+    5 -> "5"
+    6 -> "6"
+    7 -> "7"
+    8 -> "8"
+    9 -> "9"
+    10 -> "a"
+    11 -> "b"
+    12 -> "c"
+    13 -> "d"
+    14 -> "e"
+    _ -> "f"
+}
+
+-- Code point of c, found by binary search (code(c) miscompiles for a char value in Crisp 1.15).
+pub char_code_of(c: char) -> int = {
+    lo mut:= 0
+    hi mut:= 1114111
+    while lo < hi {
+        mid := (lo + hi + 1) / 2
+        mc := match from_code(mid + 0) {
+            some(x) -> x
+            none -> '\u{fffd}'
+        }
+        if c >= mc {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    lo
+}
+
+-- A JSON string literal, escaped like serde_json.
+pub json_quote(s: str) -> str = {
+    parts := new()
+    push(parts, "\"")
+    for c in chars(s) {
+        if c == '\u{22}' {
+            push(parts, "\\\"")
+        } else if c == '\\' {
+            push(parts, "\\\\")
+        } else if c == '\n' {
+            push(parts, "\\n")
+        } else if c == '\r' {
+            push(parts, "\\r")
+        } else if c == '\t' {
+            push(parts, "\\t")
+        } else if c == '\u{8}' {
+            push(parts, "\\b")
+        } else if c == '\u{c}' {
+            push(parts, "\\f")
+        } else if c < ' ' {
+            k := char_code_of(c)
+            push(parts, "\\u00" ++ hex_digit(k / 16) ++ hex_digit(k % 16))
+        } else {
+            push(parts, "{c}")
+        }
+    }
+    push(parts, "\"")
+    join(parts, "")
+}
+
+indent(n: int) -> str = {
+    parts := new()
+    i mut:= 0
+    while i < n {
+        push(parts, "  ")
+        i = i + 1
+    }
+    join(parts, "")
+}
+
+-- "key": "value" at the given indent, with a trailing comma when more follows.
+kv_str(level: int, key: str, val: str, comma: bool) -> str = {
+    tail := if comma { ",\n" } else { "\n" }
+    indent(level) ++ json_quote(key) ++ ": " ++ json_quote(val) ++ tail
+}
+
+kv_int(level: int, key: str, val: int, comma: bool) -> str = {
+    tail := if comma { ",\n" } else { "\n" }
+    indent(level) ++ json_quote(key) ++ ": {val}" ++ tail
+}
+
+finding_entry(f, level: int, is_last: bool) -> str = {
+    parts := new()
+    push(parts, indent(level) ++ "{{\n")
+    push(parts, kv_str(level + 1, "atlas", f.atlas, true))
+    push(parts, kv_str(level + 1, "check_id", f.id, true))
+    push(parts, kv_str(level + 1, "file", f.file, true))
+    push(parts, kv_str(level + 1, "message", f.message, true))
+    push(parts, kv_str(level + 1, "severity", severity_name(f.severity), true))
+    push(parts, kv_int(level + 1, "start_line", f.line, true))
+    push(parts, kv_str(level + 1, "topic", f.topic, false))
+    if is_last {
+        push(parts, indent(level) ++ "}}\n")
+    } else {
+        push(parts, indent(level) ++ "}},\n")
+    }
+    join(parts, "")
+}
+
+checks_array(findings, level: int) -> str = {
+    n := len(findings)
+    if n == 0 {
+        "[]"
+    } else {
+        parts := new()
+        push(parts, "[\n")
+        i mut:= 0
+        while i < n {
+            push(parts, finding_entry(findings[i], level + 1, i == n - 1))
+            i = i + 1
+        }
+        push(parts, indent(level) ++ "]")
+        join(parts, "")
+    }
+}
+
+pub render_json_text(findings, version: str) -> str = {
+    n := len(findings)
+    parts := new()
+    push(parts, "{{\n")
+    push(parts, indent(1) ++ "\"results\": {{\n")
+    push(parts, indent(2) ++ "\"failed_checks\": " ++ checks_array(findings, 2) ++ "\n")
+    push(parts, indent(1) ++ "}},\n")
+    push(parts, indent(1) ++ "\"summary\": {{\n")
+    push(parts, kv_int(2, "failed", n, false))
+    push(parts, indent(1) ++ "}},\n")
+    push(parts, kv_str(1, "tool", "lacan", true))
+    push(parts, kv_str(1, "version", version, false))
+    push(parts, "}}")
+    join(parts, "")
+}
+
+pub render_json_stats_text(findings, version: str, files_scanned: int, rules_skipped: int, ignored: int) -> str = {
+    n := len(findings)
+    parts := new()
+    push(parts, "{{\n")
+    push(parts, indent(1) ++ "\"results\": {{\n")
+    push(parts, indent(2) ++ "\"failed_checks\": " ++ checks_array(findings, 2) ++ "\n")
+    push(parts, indent(1) ++ "}},\n")
+    push(parts, indent(1) ++ "\"summary\": {{\n")
+    push(parts, kv_int(2, "failed", n, true))
+    push(parts, kv_int(2, "files_scanned", files_scanned, true))
+    push(parts, kv_int(2, "ignored", ignored, true))
+    push(parts, kv_int(2, "rules_skipped", rules_skipped, false))
+    push(parts, indent(1) ++ "}},\n")
+    push(parts, kv_str(1, "tool", "lacan", true))
+    push(parts, kv_str(1, "version", version, false))
+    push(parts, "}}")
+    join(parts, "")
+}
+
+-- A one-element string array, pretty printed at the given indent.
+str_array_one(level: int, val: str) -> str = {
+    "[\n" ++ indent(level + 1) ++ json_quote(val) ++ "\n" ++ indent(level) ++ "]"
+}
+
+text_object(level: int, val: str) -> str = {
+    "{{\n" ++ kv_str(level + 1, "text", val, false) ++ indent(level) ++ "}}"
+}
+
+empty_strs() -> vec<str> = new()
+
+empty_ints() -> vec<int> = new()
+
+pub sarif_level_of(sev_name: str) -> str = {
+    if sev_name == "CRITICAL" || sev_name == "HIGH" {
+        "error"
+    } else if sev_name == "MEDIUM" {
+        "warning"
+    } else {
+        "note"
+    }
+}
+
+rule_entry(f, help_uri: str, short: str, full: str, is_last: bool) -> str = {
+    sev := severity_name(f.severity)
+    parts := new()
+    push(parts, indent(6) ++ "{{\n")
+    push(parts, indent(7) ++ "\"defaultConfiguration\": {{\n")
+    push(parts, kv_str(8, "level", sarif_level_of(sev), false))
+    push(parts, indent(7) ++ "}},\n")
+    push(parts, indent(7) ++ "\"fullDescription\": " ++ text_object(7, full) ++ ",\n")
+    push(parts, kv_str(7, "helpUri", help_uri, true))
+    push(parts, kv_str(7, "id", f.id, true))
+    push(parts, indent(7) ++ "\"properties\": {{\n")
+    push(parts, kv_str(8, "atlas", f.atlas, true))
+    push(parts, kv_str(8, "security-severity", sarif_security_severity(sev), true))
+    push(parts, indent(8) ++ "\"tags\": " ++ str_array_one(8, "security") ++ ",\n")
+    push(parts, kv_str(8, "topic", f.topic, false))
+    push(parts, indent(7) ++ "}},\n")
+    push(parts, indent(7) ++ "\"shortDescription\": " ++ text_object(7, short) ++ "\n")
+    if is_last {
+        push(parts, indent(6) ++ "}}\n")
+    } else {
+        push(parts, indent(6) ++ "}},\n")
+    }
+    join(parts, "")
+}
+
+result_entry(f, fp: str, is_last: bool) -> str = {
+    line := if f.line < 1 { 1 } else { f.line }
+    parts := new()
+    push(parts, indent(4) ++ "{{\n")
+    push(parts, kv_str(5, "level", sarif_level_of(severity_name(f.severity)), true))
+    push(parts, indent(5) ++ "\"locations\": [\n")
+    push(parts, indent(6) ++ "{{\n")
+    push(parts, indent(7) ++ "\"physicalLocation\": {{\n")
+    push(parts, indent(8) ++ "\"artifactLocation\": {{\n")
+    push(parts, kv_str(9, "uri", f.file, false))
+    push(parts, indent(8) ++ "}},\n")
+    push(parts, indent(8) ++ "\"region\": {{\n")
+    push(parts, kv_int(9, "startLine", line, false))
+    push(parts, indent(8) ++ "}}\n")
+    push(parts, indent(7) ++ "}}\n")
+    push(parts, indent(6) ++ "}}\n")
+    push(parts, indent(5) ++ "],\n")
+    push(parts, indent(5) ++ "\"message\": " ++ text_object(5, f.message) ++ ",\n")
+    push(parts, indent(5) ++ "\"partialFingerprints\": {{\n")
+    push(parts, kv_str(6, "lacanFingerprint/v1", fp, false))
+    push(parts, indent(5) ++ "}},\n")
+    push(parts, kv_str(5, "ruleId", f.id, false))
+    if is_last {
+        push(parts, indent(4) ++ "}}\n")
+    } else {
+        push(parts, indent(4) ++ "}},\n")
+    }
+    join(parts, "")
+}
+
+-- rules: one entry per rule id, in order of first appearance. help_uris, shorts
+-- and fulls are parallel to findings.
+pub render_sarif_text(findings, version: str, help_uris: vec<str>, shorts: vec<str>, fulls: vec<str>) -> str = {
+    c_ids := empty_strs()
+    c_files := empty_strs()
+    c_lines := empty_ints()
+    i mut:= 0
+    while i < len(findings) {
+        f := findings[i]
+        push(c_ids, "{f.id}")
+        push(c_files, "{f.file}")
+        push(c_lines, f.line + 0)
+        i = i + 1
+    }
+    fps := sarif_fingerprints(c_ids, c_files, c_lines)
+    seen := empty_strs()
+    rules := empty_ints()
+    n := len(findings)
+    i = 0
+    while i < n {
+        f := findings[i]
+        id := "{f.id}"
+        if !(id in seen) {
+            seen = str_vec_push(seen, id)
+            push(rules, i + 0)
+        }
+        i = i + 1
+    }
+    parts := new()
+    push(parts, "{{\n")
+    push(parts, kv_str(1, "$schema", "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json", true))
+    push(parts, indent(1) ++ "\"runs\": [\n")
+    push(parts, indent(2) ++ "{{\n")
+    push(parts, indent(3) ++ "\"results\": ")
+    if n == 0 {
+        push(parts, "[],\n")
+    } else {
+        push(parts, "[\n")
+        i = 0
+        while i < n {
+            push(parts, result_entry(findings[i], fps[i], i == n - 1))
+            i = i + 1
+        }
+        push(parts, indent(3) ++ "],\n")
+    }
+    push(parts, indent(3) ++ "\"tool\": {{\n")
+    push(parts, indent(4) ++ "\"driver\": {{\n")
+    push(parts, kv_str(5, "informationUri", "https://github.com/jose-compu/lacan-scan", true))
+    push(parts, kv_str(5, "name", "lacan", true))
+    nrule := len(rules)
+    if nrule == 0 {
+        push(parts, indent(5) ++ "\"rules\": [],\n")
+    } else {
+        push(parts, indent(5) ++ "\"rules\": [\n")
+        j mut:= 0
+        while j < nrule {
+            k := rules[j]
+            push(parts, rule_entry(findings[k], help_uris[k], shorts[k], fulls[k], j == nrule - 1))
+            j = j + 1
+        }
+        push(parts, indent(5) ++ "],\n")
+    }
+    push(parts, kv_str(5, "version", version, false))
+    push(parts, indent(4) ++ "}}\n")
+    push(parts, indent(3) ++ "}}\n")
+    push(parts, indent(2) ++ "}}\n")
+    push(parts, indent(1) ++ "],\n")
+    push(parts, kv_str(1, "version", "2.1.0", false))
+    push(parts, "}}")
+    join(parts, "")
+}

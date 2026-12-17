@@ -1,8 +1,7 @@
 -- Load .lacan.toml suppressions (skip-rules and path ignores).
 
 use finding { Finding, make_finding }
-use lacan_shim { read_text }
-use text { char_slice, drop_chars, trim_end_char, trim_start_char, listed }
+use text { char_slice, drop_chars, trim_end_char, trim_start_char, listed, read_text }
 
 -- path_is_file / path_join / path_parent come from the Crisp 1.11 prelude (std.path).
 -- Crisp 1.11.1+ (#173) lets an explicit `use` shadow the prelude; we still prefer prelude here.

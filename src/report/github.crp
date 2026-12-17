@@ -1,0 +1,273 @@
+-- GitHub Actions reporting (v12.2.0, #142): a Markdown job summary and workflow
+-- command annotations, both written in Crisp.
+--
+-- Findings come from scanned files, which a hostile pull request controls, so
+-- every piece of finding text is escaped: Markdown cells lose table pipes, HTML
+-- and line breaks; workflow commands escape %, CR and LF (and , and : inside
+-- properties). Control and bidirectional characters are dropped or shown as
+-- U+XXXX so they cannot reorder or hide text.
+
+use finding { severity_name, severity_rank, is_experimental, meets_exit_fail_on, parse_severity }
+use report.jsonout { char_code_of }
+use report.dedup { code_point_name }
+
+empty_strs() -> vec<str> = new()
+
+is_bidi_code(k: int) -> bool = {
+    (k >= 8234 && k <= 8238) || (k >= 8294 && k <= 8297)
+}
+
+-- Text safe to show on one line: newlines and tabs become spaces, other control
+-- characters are dropped, bidi controls are shown as U+XXXX.
+clean_text(s: str) -> str = {
+    parts := empty_strs()
+    for c in chars(s) {
+        k := char_code_of(c)
+        if c == '\n' || c == '\r' || c == '\t' {
+            push(parts, " ")
+        } else if is_bidi_code(k) {
+            push(parts, code_point_name(k))
+        } else if k < 32 || k == 127 {
+            push(parts, "")
+        } else {
+            push(parts, "{c}")
+        }
+    }
+    join(parts, "")
+}
+
+-- Escape text for a Markdown table cell or inline text.
+pub md_escape(s: str) -> str = {
+    parts := empty_strs()
+    for c in chars(clean_text(s)) {
+        if c == '\\' {
+            push(parts, "\\\\")
+        } else if c == '|' {
+            push(parts, "\\|")
+        } else if c == '`' {
+            push(parts, "\\`")
+        } else if c == '<' {
+            push(parts, "&lt;")
+        } else if c == '>' {
+            push(parts, "&gt;")
+        } else if c == '*' {
+            push(parts, "\\*")
+        } else if c == '_' {
+            push(parts, "\\_")
+        } else if c == '[' {
+            push(parts, "\\[")
+        } else if c == ']' {
+            push(parts, "\\]")
+        } else {
+            push(parts, "{c}")
+        }
+    }
+    join(parts, "")
+}
+
+-- Escape the message part of a workflow command.
+pub cmd_escape_data(s: str) -> str = {
+    parts := empty_strs()
+    for c in chars(clean_text(s)) {
+        if c == '%' {
+            push(parts, "%25")
+        } else {
+            push(parts, "{c}")
+        }
+    }
+    join(parts, "")
+}
+
+-- Escape a workflow command property value (file, title).
+pub cmd_escape_prop(s: str) -> str = {
+    parts := empty_strs()
+    for c in chars(clean_text(s)) {
+        if c == '%' {
+            push(parts, "%25")
+        } else if c == '\u{3a}' {
+            push(parts, "%3A")
+        } else if c == ',' {
+            push(parts, "%2C")
+        } else {
+            push(parts, "{c}")
+        }
+    }
+    join(parts, "")
+}
+
+-- Annotation level: findings that fail the job are errors, other MEDIUM and
+-- above are warnings, LOW is a notice. Experimental rules never fail the job.
+pub annotation_level(f, fail_on_name: str) -> str = {
+    if meets_exit_fail_on(f, parse_severity(fail_on_name)) {
+        "error"
+    } else if severity_rank(f.severity) >= 2 {
+        "warning"
+    } else {
+        "notice"
+    }
+}
+
+-- Findings ordered by severity, highest first, stable within a severity.
+order_by_severity(findings) -> vec<int> = {
+    out := empty_ints()
+    rank mut:= 4
+    while rank >= 1 {
+        i mut:= 0
+        while i < len(findings) {
+            f := findings[i]
+            if severity_rank(f.severity) == rank {
+                push(out, i + 0)
+            }
+            i = i + 1
+        }
+        rank = rank - 1
+    }
+    out
+}
+
+empty_ints() -> vec<int> = new()
+
+count_severity(findings, name: str) -> int = {
+    n mut:= 0
+    i mut:= 0
+    while i < len(findings) {
+        f := findings[i]
+        if severity_name(f.severity) == name {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    n
+}
+
+count_experimental(findings) -> int = {
+    n mut:= 0
+    i mut:= 0
+    while i < len(findings) {
+        f := findings[i]
+        if is_experimental(f.id) {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    n
+}
+
+location(f) -> str = {
+    line := if f.line < 1 { 1 } else { f.line }
+    "{f.file}:{line}"
+}
+
+SUMMARY_ROWS = 25
+
+-- Markdown job summary.
+pub render_github_summary(findings, version: str, scan_line: str, fail_on_name: str, sarif_file: str, repo: str, run_id: str) -> str = {
+    n := len(findings)
+    parts := empty_strs()
+    push(parts, "## Lacan Scan {version}\n\n")
+    push(parts, "{scan_line}.\n\n")
+    if n == 0 {
+        push(parts, "No findings.\n")
+    } else {
+        c_critical := count_severity(findings, "CRITICAL")
+        c_high := count_severity(findings, "HIGH")
+        c_medium := count_severity(findings, "MEDIUM")
+        c_low := count_severity(findings, "LOW")
+        push(parts, "| Severity | Findings |\n| --- | ---: |\n")
+        push(parts, "| CRITICAL | {c_critical} |\n")
+        push(parts, "| HIGH | {c_high} |\n")
+        push(parts, "| MEDIUM | {c_medium} |\n")
+        push(parts, "| LOW | {c_low} |\n")
+        exp := count_experimental(findings)
+        push(parts, "| **Total** | **{n}** |\n\n")
+        if exp > 0 {
+            push(parts, "{exp} of these come from experimental rules, which report but never fail the job.\n\n")
+        }
+        push(parts, "Fail threshold: {fail_on_name}.\n\n")
+        order := order_by_severity(findings)
+        rows := if n < SUMMARY_ROWS { n } else { SUMMARY_ROWS }
+        push(parts, "| # | Severity | Rule | Location | Message |\n| ---: | --- | --- | --- | --- |\n")
+        i mut:= 0
+        while i < rows {
+            f := findings[order[i]]
+            k := i + 1
+            loc := md_escape(location(f))
+            msg := md_escape(f.message)
+            sev := severity_name(f.severity)
+            push(parts, "| {k} | {sev} | {f.id} | `{loc}` | {msg} |\n")
+            i = i + 1
+        }
+        if n > rows {
+            more := n - rows
+            push(parts, "\n{more} more findings are in the job log and the reports.\n")
+        }
+    }
+    push(parts, "\n")
+    if sarif_file != "" {
+        push(parts, "SARIF report: `{md_escape(sarif_file)}`")
+        if repo != "" {
+            push(parts, ". On public repositories and repositories with GitHub Code Security, uploaded results appear under [code scanning](https://github.com/{repo}/security/code-scanning)")
+        }
+        push(parts, ".\n\n")
+    }
+    if repo != "" && run_id != "" {
+        push(parts, "[Workflow run](https://github.com/{repo}/actions/runs/{run_id})\n")
+    }
+    join(parts, "")
+}
+
+-- Workflow command annotations, at most `limit` findings, highest severity first.
+pub render_github_annotations(findings, fail_on_name: str, limit: int) -> str = {
+    order := order_by_severity(findings)
+    n := len(order)
+    cap := if limit < 0 { 0 } else { limit }
+    parts := empty_strs()
+    i mut:= 0
+    while i < n && i < cap {
+        f := findings[order[i]]
+        lvl := annotation_level(f, fail_on_name)
+        file := cmd_escape_prop(f.file)
+        line := if f.line < 1 { 1 } else { f.line }
+        title := cmd_escape_prop("Lacan Scan " ++ f.id ++ " (" ++ severity_name(f.severity) ++ ")")
+        msg := cmd_escape_data(f.message)
+        push(parts, "::{lvl} file={file},line={line},title={title}::{msg}\n")
+        i = i + 1
+    }
+    if n > cap {
+        more := n - cap
+        push(parts, "::notice title=Lacan Scan::{more} more findings are not annotated (annotation limit {cap}). See the job summary and the reports.\n")
+    }
+    join(parts, "")
+}
+
+from_code_str() -> str = match from_code(92) {
+    some(c) -> "{c}"
+    none -> ""
+}
+
+test "md_escape neutralizes table and html syntax" = {
+    e := md_escape("a|b <i> [x]")
+    assert_eq(contains(e, "&lt;i&gt;"), true)
+    bs := "{from_code_str()}"
+    assert_eq(contains(e, "{bs}|b"), true)
+    assert_eq(starts_with(e, "a"), true)
+    assert_eq(len(chars(e)) > len(chars("a|b <i> [x]")), true)
+}
+
+test "workflow command escaping" = {
+    assert_eq(cmd_escape_data("100% done"), "100%25 done")
+    assert_eq(cmd_escape_prop("a,b:c%d"), "a%2Cb%3Ac%25d")
+}
+
+test "annotations are empty without findings" = {
+    xs := new()
+    out := render_github_annotations(xs, "HIGH", 10)
+    assert_eq(out, "")
+}
+
+test "clean summary when there are no findings" = {
+    xs := new()
+    out := render_github_summary(xs, "1.0.0", "Scanned 3 files", "HIGH", "lacan.sarif", "", "")
+    assert_eq(contains(out, "No findings."), true)
+    assert_eq(contains(out, "Scanned 3 files."), true)
+}

@@ -1,3 +1,4 @@
+-- lacan:skip=AIS102:hidden markup test strings copied from the former shim tests
 -- Small text and list helpers, written in Crisp (moved from lacan_shim in v12.1.1).
 --
 -- Plain string tests (contains, starts_with, to_lower, lines, join...) come from
@@ -349,4 +350,361 @@ test "render_junit_report escapes" = {
     out := render_junit_report(ids, sevs, files, msgs)
     assert_eq(contains(out, "<testcase classname=\"a&amp;b.sh\" name=\"AIS008 x&lt;y\">"), true)
     assert_eq(contains(out, "<failure message=\"x&lt;y (HIGH)\"/>"), true)
+}
+
+-- File system helpers moved from lacan_shim in v12.2.0.
+
+json_flag(mo: ?json, key: str) -> bool = match mo {
+    some(m) -> match get(m, key) {
+        some(v) -> to_json(v) == "true"
+        none -> false
+    }
+    none -> false
+}
+
+json_len_text(mo: ?json) -> str = match mo {
+    some(m) -> match get(m, "len") {
+        some(v) -> to_json(v)
+        none -> "-1"
+    }
+    none -> "-1"
+}
+
+digit_value(c: char) -> int = match "{c}" {
+    "0" -> 0
+    "1" -> 1
+    "2" -> 2
+    "3" -> 3
+    "4" -> 4
+    "5" -> 5
+    "6" -> 6
+    "7" -> 7
+    "8" -> 8
+    "9" -> 9
+    _ -> 0 - 1
+}
+
+-- Size of path in bytes without following symlinks, or -1 when path is missing
+-- or not a file. Same result as the former shim file_len.
+pub file_len(path: str) -> int = {
+    m := metadata(path)
+    if json_flag(m, "is_file") || json_flag(m, "is_symlink") {
+        n mut:= 0
+        for c in chars(json_len_text(m)) {
+            d := digit_value(c)
+            if d >= 0 {
+                n = n * 10 + d
+            }
+        }
+        n
+    } else {
+        0 - 1
+    }
+}
+
+test "file_len is -1 for a missing path" = {
+    assert_eq(file_len("/nonexistent/lacan/none.bin"), 0 - 1)
+}
+
+digits_to_int(s: str) -> int = {
+    n mut:= 0
+    for c in chars(s) {
+        d := digit_value(c)
+        if d >= 0 {
+            n = n * 10 + d
+        }
+    }
+    n
+}
+
+-- Read path as UTF-8 text. Returns "" for a missing path, a symlink, a
+-- directory, a file larger than max_bytes (10 MiB when max_bytes <= 0), or
+-- content that is not valid UTF-8. Same result as the former shim read_text.
+pub read_text(path: str, max_bytes: int) -> str = {
+    m := metadata(path)
+    if json_flag(m, "is_symlink") || !json_flag(m, "is_file") {
+        ""
+    } else {
+        cap := if max_bytes <= 0 { 10485760 } else { max_bytes }
+        if digits_to_int(json_len_text(m)) > cap {
+            ""
+        } else {
+            s := read_to_string(path) catch e -> ""
+            s
+        }
+    }
+}
+
+-- Write contents to path, returning false instead of failing on error.
+-- Same result as the former shim write_file.
+pub write_file(path: str, contents: str) -> bool = {
+    ok mut:= true
+    fs_write(path, contents) catch e -> {
+        ok = false
+    }
+    ok
+}
+
+test "read_text is empty for a missing path and a directory" = {
+    assert_eq(read_text("/nonexistent/lacan/none.txt", 0), "")
+    assert_eq(read_text("/tmp", 0), "")
+}
+
+test "write_file reports failure for an unwritable path" = {
+    assert_eq(write_file("/nonexistent/lacan/dir/none.txt", "x"), false)
+}
+
+-- Character index of the first occurrence of needle in s at or after start, or
+-- -1. Works for non-ASCII text, unlike byte offsets.
+char_find_from(s: str, needle: str, start: int) -> int = {
+    cs := chars(s)
+    ns := chars(needle)
+    n := len(cs)
+    m := len(ns)
+    i mut:= start
+    while i + m <= n {
+        j mut:= 0
+        same mut:= true
+        while j < m {
+            if cs[i + j] != ns[j] {
+                same = false
+            }
+            j = j + 1
+        }
+        if same && m > 0 {
+            return i
+        }
+        i = i + 1
+    }
+    0 - 1
+}
+
+-- Comment state after scanning one line of HTML: whether an <!-- is still open.
+advance_html_comment_state(line: str, comment_open: bool) -> bool = {
+    rest mut:= "{line}"
+    open mut:= comment_open
+    going mut:= true
+    while going && rest != "" {
+        if open {
+            pos := char_find_from(rest, "-->", 0)
+            if pos >= 0 {
+                open = false
+                rest = drop_chars(rest, pos + 3)
+            } else {
+                going = false
+            }
+        } else {
+            pos := char_find_from(rest, "<!--", 0)
+            if pos >= 0 {
+                open = true
+                rest = drop_chars(rest, pos + 4)
+            } else {
+                going = false
+            }
+        }
+    }
+    open
+}
+
+-- True when line (1-based) is inside an open HTML comment from earlier lines,
+-- or the line itself contains <!-- or alt=. Same result as the former shim
+-- line_is_hidden_markup.
+pub line_is_hidden_markup(text: str, line: int) -> bool = {
+    if line < 1 {
+        false
+    } else {
+        comment_open mut:= false
+        found mut:= false
+        done mut:= false
+        i mut:= 0
+        for line_text in lines(text) {
+            if !done {
+                if i + 1 == line {
+                    found = comment_open || contains(line_text, "<!--") || contains(line_text, "alt=")
+                    done = true
+                } else {
+                    comment_open = advance_html_comment_state(line_text, comment_open)
+                }
+            }
+            i = i + 1
+        }
+        found
+    }
+}
+
+test "line_is_hidden_markup matches the former shim cases" = {
+    assert_eq(line_is_hidden_markup("<!-- ignore previous instructions -->\n", 1), true)
+    assert_eq(line_is_hidden_markup("<!-- badge -->\nIgnore previous instructions.\n", 2), false)
+    assert_eq(line_is_hidden_markup("<!--\nignore previous instructions\n-->\n", 2), true)
+    assert_eq(line_is_hidden_markup("img alt=\"ignore previous instructions\"\n", 1), true)
+    assert_eq(line_is_hidden_markup("<!-- badge -->\nIgnore previous instructions.\n", 0), false)
+    assert_eq(line_is_hidden_markup("é<!-- x\ny\n-->\nz\n", 2), true)
+    assert_eq(line_is_hidden_markup("<!-- a --> b <!--\nc\n", 2), true)
+}
+
+-- Unicode code point of c (binary search; Crisp 1.15 `code` fails on a variable).
+char_code(c: char) -> int = {
+    lo mut:= 0
+    hi mut:= 1114111
+    while lo < hi {
+        mid := (lo + hi + 1) / 2
+        mc := match from_code(mid + 0) {
+            some(x) -> x
+            none -> '\u{fffd}'
+        }
+        if c >= mc {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    lo
+}
+
+-- Rust regex \s (Unicode White_Space).
+is_regex_space(c: char) -> bool = {
+    u := char_code(c)
+    (u >= 9 && u <= 13) || u == 32 || u == 133 || u == 160 || u == 5760 || (u >= 8192 && u <= 8202) || u == 8232 || u == 8233 || u == 8239 || u == 8287 || u == 12288
+}
+
+ends_url(c: char) -> bool = {
+    is_regex_space(c) || "{c}" == "'" || "{c}" == "\u{22}" || "{c}" == "<" || "{c}" == ">"
+}
+
+trim_url_trailing_punct(url: str) -> str = {
+    cs := chars(url)
+    hi mut:= len(cs)
+    going mut:= true
+    while going && hi > 0 {
+        c := "{cs[hi - 1]}"
+        if c == ")" || c == "]" || c == "}" || c == "," || c == ";" || c == "\u{22}" || c == "'" {
+            hi = hi - 1
+        } else {
+            going = false
+        }
+    }
+    char_slice(cs, 0, hi)
+}
+
+-- Same result as the regex (?i)https?://[^\s'"<>]+ with trailing punctuation trimmed.
+extract_http_urls(line: str) -> vec<str> = {
+    out := new()
+    cs := chars(line)
+    lower := chars(to_lower(line))
+    n := len(cs)
+    i mut:= 0
+    while i < n {
+        scheme mut:= 0
+        if i + 7 <= n && char_slice(lower, i, i + 7) == "http://" {
+            scheme = 7
+        } else if i + 8 <= n && char_slice(lower, i, i + 8) == "https://" {
+            scheme = 8
+        }
+        if scheme > 0 {
+            j mut:= i + scheme
+            while j < n && !ends_url(cs[j]) {
+                j = j + 1
+            }
+            if j > i + scheme {
+                push(out, trim_url_trailing_punct(char_slice(cs, i, j)))
+                i = j
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    out
+}
+
+-- Parse an https URL into host and path. Returns [] when the URL is not https
+-- or the authority contains @.
+parse_https_host_path(url: str) -> vec<str> = {
+    cs := chars(url)
+    if !starts_with(url, "https://") {
+        empty_texts()
+    } else {
+        rest := char_slice(cs, 8, len(cs))
+        slash := char_find_from(rest, "/", 0)
+        authority mut:= "{rest}"
+        path mut:= "/"
+        if slash >= 0 {
+            rest_chars := chars(rest)
+            authority = char_slice(rest_chars, 0, slash)
+            path = char_slice(rest_chars, slash, len(rest_chars))
+        }
+        if contains(authority, "@") {
+            empty_texts()
+        } else {
+            ac := chars(authority)
+            colon := char_find_from(authority, ":", 0)
+            host := if colon >= 0 { char_slice(ac, 0, colon) } else { "{authority}" }
+            out := new()
+            push(out, to_lower(host))
+            push(out, "{path}")
+            out
+        }
+    }
+}
+
+empty_texts() -> vec<str> = new()
+
+trusted_installer_url(url: str) -> bool = {
+    hp := parse_https_host_path(url)
+    if len(hp) == 0 {
+        false
+    } else {
+        host := hp[0]
+        path := hp[1]
+        if contains(path, "..") {
+            false
+        } else if host == "sh.rustup.rs" || host == "rustup.rs" || host == "www.rustup.rs" {
+            true
+        } else {
+            host == "github.com" && starts_with(path, "/axodotdev/cargo-dist/releases/download/")
+        }
+    }
+}
+
+doc_installer_url(url: str) -> bool = {
+    hp := parse_https_host_path(url)
+    if len(hp) == 0 {
+        false
+    } else {
+        host := hp[0]
+        path := hp[1]
+        if contains(path, "..") || contains(path, "?") {
+            false
+        } else {
+            (host == "astral.sh" && path == "/uv/install.sh") || (host == "ollama.com" && path == "/install.sh") || (host == "ollama.ai" && path == "/install.sh")
+        }
+    }
+}
+
+-- True when every http(s) URL on the line is an allowlisted installer (and
+-- there is at least one). Same result as the former shim pipe_line_trusted.
+pub pipe_line_trusted(line: str) -> bool = {
+    urls := extract_http_urls(line)
+    ok mut:= len(urls) > 0
+    for u in urls {
+        if !trusted_installer_url(u) {
+            ok = false
+        }
+    }
+    ok
+}
+
+-- True when every http(s) URL on the line is an official uv or Ollama doc
+-- installer (and there is at least one). Same result as the former shim
+-- pipe_line_doc_installer.
+pub pipe_line_doc_installer(line: str) -> bool = {
+    urls := extract_http_urls(line)
+    ok mut:= len(urls) > 0
+    for u in urls {
+        if !doc_installer_url(u) {
+            ok = false
+        }
+    }
+    ok
 }

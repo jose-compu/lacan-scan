@@ -1,14 +1,10 @@
 -- Agent / hook / shell primitives (v1 subset).
 
-use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim {
-    agent_permission_line, agent_permission_entry, re_find_line, re_is_match,
-    read_text, pipe_line_trusted, pipe_line_doc_installer, pipe_line_regex_def,
-    npm_lifecycle_hook_line, line_is_pipe_shell_risk
-}
+use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
+use lacan_shim { agent_permission_line, agent_permission_entry, re_find_line, re_is_match, pipe_line_regex_def, npm_lifecycle_hook_line, line_is_pipe_shell_risk }
 use text {
-    gha_step_item_line, mcp_remote_url_allowed, path_basename, path_extension
-}
+    gha_step_item_line, mcp_remote_url_allowed, path_basename, path_extension, read_text,
+    pipe_line_trusted, pipe_line_doc_installer }
 
 -- AIS002 helpers. Crisp string interpolation forbids `{` in double-quoted
 -- literals, so untrusted github.event.* is matched with str_contains (no braces).
@@ -221,7 +217,7 @@ pub ais001(path: str, text: str) -> vec<Finding> = {
 }
 
 pub ais003(path: str, text: str) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     if has_skip(text, "AIS003") {
         out
     } else {

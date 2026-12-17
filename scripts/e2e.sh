@@ -13,7 +13,7 @@ fi
 
 echo "== version =="
 "$bin" --version | tee /tmp/lacan-e2e-version.txt
-grep -F 'lacan 12.1.2' /tmp/lacan-e2e-version.txt
+grep -F 'lacan 12.2.0' /tmp/lacan-e2e-version.txt
 
 echo "== help =="
 help_out="$("$bin" --help)"
@@ -121,6 +121,31 @@ set +e
 rc=$?
 set -e
 test "$rc" -eq 0
+
+echo "== github reporting, dedup and SARIF rule help (v12.2.0) =="
+rep=fixtures/reporting
+out="$("$bin" scan "$rep" --fail-on LOW --output cli)" || true
+printf '%s\n' "$out" | grep -F '(+1 identical copy)' >/dev/null
+printf '%s\n' "$out" | grep -F 'U+200B' >/dev/null
+if printf '%s\n' "$out" | grep -F 'versioned_docs' >/dev/null; then
+  echo "versioned docs copy should be collapsed" >&2
+  exit 1
+fi
+out="$("$bin" scan "$rep" --fail-on LOW --output cli --no-dedup)" || true
+printf '%s\n' "$out" | grep -F 'versioned_docs/version-1.0/install.md' >/dev/null
+"$bin" scan "$rep" --fail-on LOW --output sarif --sarif-file "$tmp/rep.sarif" --soft-fail
+grep -q '"helpUri": "https://lacanscan.dev/#rule-AIS008"' "$tmp/rep.sarif"
+grep -q '"shortDescription"' "$tmp/rep.sarif"
+grep -q '"fullDescription"' "$tmp/rep.sarif"
+printf 'previous summary\n' > "$tmp/summary.md"
+"$bin" scan "$rep" --fail-on HIGH --output cli --soft-fail --annotations --annotation-limit 2 \
+  --github-summary "$tmp/summary.md" > "$tmp/ann.txt"
+"$bin" scan "$rep" --fail-on HIGH --output cli --soft-fail --annotations > "$tmp/ann-all.txt"
+grep -F 'file=fixtures/reporting/hostile/a%2Cb%3Ac%25d e.md' "$tmp/ann-all.txt" >/dev/null
+grep -F 'previous summary' "$tmp/summary.md" >/dev/null
+grep -F '| Severity | Findings |' "$tmp/summary.md" >/dev/null
+test "$(grep -c '^::error\|^::warning' "$tmp/ann.txt")" -eq 2
+grep -F 'more findings are not annotated' "$tmp/ann.txt" >/dev/null
 
 if [[ "$fail_rc" -ne 0 ]]; then
   echo "e2e fixture matrix failed" >&2

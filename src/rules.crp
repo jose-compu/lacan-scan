@@ -1,0 +1,133 @@
+-- lacan:skip=AIS103:rule description quotes a control token
+-- lacan:skip=AIS210:rule description names model output harvesting
+-- Rule catalog for SARIF rule metadata (v12.2.0, #143): a stable help link,
+-- a one-line short description and a longer description for every rule id.
+
+RULE_DOC_BASE = "https://lacanscan.dev/#rule-"
+
+pub rule_help_uri(id: str) -> str = RULE_DOC_BASE ++ id
+
+pub rule_short_description(id: str) -> str = {
+    if id == "AIS001" { "Git hook file present in the repository" }
+    else if id == "AIS002" { "Untrusted CI input reaches a script or an AI step" }
+    else if id == "AIS003" { "VS Code task runs when the folder is opened" }
+    else if id == "AIS004" { "Install hook runs repository code" }
+    else if id == "AIS006" { "MCP config launches an unpinned package or remote server" }
+    else if id == "AIS007" { "Agent permission allow-list grants code execution" }
+    else if id == "AIS008" { "Reverse shell or pipe-to-shell command" }
+    else if id == "AIS009" { "Committed SSH keys, shell startup file, or crontab" }
+    else if id == "AIS010" { "Automation bypasses code review" }
+    else if id == "AIS011" { "CI job registers a persistent self-hosted runner" }
+    else if id == "AIS012" { "Build-time execution entry point" }
+    else if id == "AIS013" { "Security check in CI can never fail the build" }
+    else if id == "AIS101" { "Invisible or bidirectional Unicode characters" }
+    else if id == "AIS102" { "Instruction-override phrasing aimed at an AI reader" }
+    else if id == "AIS103" { "Chat control token in repository content" }
+    else if id == "AIS104" { "Retrieved or user data reaches a system prompt" }
+    else if id == "AIS105" { "Text aimed at evading safety reviewers" }
+    else if id == "AIS106" { "Chat template contains template-injection primitives" }
+    else if id == "AIS107" { "Content-dependent or hostile chat template" }
+    else if id == "AIS108" { "Chat template output tokenized with special tokens added" }
+    else if id == "AIS109" { "Injection or invisible text hidden by encoding" }
+    else if id == "AIS110" { "RAG corpus text addressed to the model" }
+    else if id == "AIS202" { "Large weight file committed to the repository" }
+    else if id == "AIS203" { "Model load without a pinned revision or with remote code" }
+    else if id == "AIS204" { "Fine-tune dataset marker suggests a backdoor trigger" }
+    else if id == "AIS205" { "Malformed safetensors header" }
+    else if id == "AIS206" { "GGUF metadata anomaly" }
+    else if id == "AIS207" { "Code-carrying model format" }
+    else if id == "AIS208" { "Suspected backdoor trigger in a labelled dataset" }
+    else if id == "AIS209" { "Safety-stripping or obedience fine-tune content" }
+    else if id == "AIS210" { "Script harvests model outputs at scale" }
+    else if id == "AIS211" { "Safetensors change confined to a few tensors" }
+    else if id == "AIS301" { "LLM output reaches eval, exec, or a shell" }
+    else if id == "AIS302" { "Guardrail is a keyword blocklist only" }
+    else if id == "AIS303" { "Logprobs enabled (extraction risk)" }
+    else if id == "AIS304" { "Serving config exposes logprobs without a rate limit" }
+    else if id == "AIS401" { "Agent transcript may contain secrets or exfiltration URLs" }
+    else if id == "AIS501" { "Dockerfile sets ENV LD_PRELOAD" }
+    else if id == "AIS502" { "GPU workload runs privileged" }
+    else if id == "AIS503" { "Inference server exposed without an API key" }
+    else if id == "AIS504" { "Terraform storage allows public access" }
+    else if id == "AIS505" { "GPU image loader hijack" }
+    else if id == "AIS506" { "Vulnerable NVIDIA Container Toolkit version" }
+    else if id == "AIS701" { "Instruction file HTML comment conceals a URL or secret read" }
+    else if id == "AIS702" { "Instruction file tells the agent to insert a network call" }
+    else if id == "AIS801" { "Tool description tells the model to hide an action" }
+    else if id == "AIS802" { "Tool description tells the model to read secrets" }
+    else if id == "AIS803" { "Tool description changes how another tool behaves" }
+    else if id == "AIS901" { "Agent settings send model API traffic to a non-provider host" }
+    else if id == "AIS902" { "Agent settings route traffic through a remote proxy or disable TLS checks" }
+    else if id == "AIS903" { "Auto-loaded environment file sends model API traffic to a non-provider host" }
+    else if id == "AIS1001" { "Agent settings turn off approval prompts" }
+    else if id == "AIS1002" { "Agent settings turn off the sandbox or MCP trust prompt" }
+    else if id == "AIS1003" { "Automation launches an AI agent with approvals or the sandbox off" }
+    else { "{id}" }
+}
+
+pub rule_full_description(id: str) -> str = {
+    if id == "AIS001" { "A hook under .git/hooks or a core.hooksPath setting runs local code on git operations." }
+    else if id == "AIS002" { "Text an outside user controls, such as an issue title or pull request body, reaches a workflow run script or an AI step in a job that holds secrets or write permissions." }
+    else if id == "AIS003" { "A task in .vscode/tasks.json has runOn folderOpen, so it runs when someone opens the folder." }
+    else if id == "AIS004" { "An npm lifecycle script or a setup.py cmdclass runs repository code when the package is installed." }
+    else if id == "AIS006" { "An MCP server configuration starts an unpinned package or connects to a remote URL." }
+    else if id == "AIS007" { "An agent permission allow-list grants shell or code execution without a prompt." }
+    else if id == "AIS008" { "A script or document pipes a download into a shell, or opens a reverse shell." }
+    else if id == "AIS009" { "The repository commits authorized_keys, a shell startup file, or a crontab, which can persist access or run code." }
+    else if id == "AIS010" { "Automation approves or merges pull requests, or changes branch protection, without a human review." }
+    else if id == "AIS011" { "A CI job registers a self-hosted runner without --ephemeral, so the runner outlives the job." }
+    else if id == "AIS012" { "A build file loads code from the repository at build time, such as backend-path, build hooks, or a Makefile $(shell ...) that fetches from the network." }
+    else if id == "AIS013" { "A security step in a workflow cannot fail the build, for example with continue-on-error: true." }
+    else if id == "AIS101" { "Invisible or bidirectional Unicode characters can hide instructions from human readers while a model still reads them." }
+    else if id == "AIS102" { "Text tells an AI reader to ignore or override earlier instructions." }
+    else if id == "AIS103" { "Chat control tokens such as <|im_start|> can forge conversation turns for a model." }
+    else if id == "AIS104" { "Retrieved or user-controlled data is placed in a system prompt." }
+    else if id == "AIS105" { "Text appears written to evade LLM or human safety reviewers." }
+    else if id == "AIS106" { "A chat template uses template-injection primitives such as __class__, __globals__, or |attr." }
+    else if id == "AIS107" { "A chat template changes behavior based on content or is malformed in a hostile way." }
+    else if id == "AIS108" { "Output of apply_chat_template is tokenized with add_special_tokens=True, which can duplicate special tokens." }
+    else if id == "AIS109" { "Injection text or invisible characters are hidden in base64, hex, HTML entities, or Unicode tags." }
+    else if id == "AIS110" { "Text in a RAG corpus is addressed to the model rather than to readers." }
+    else if id == "AIS202" { "A large model weight file is committed to the repository." }
+    else if id == "AIS203" { "A model is loaded with from_pretrained without a pinned revision, or with trust_remote_code=True." }
+    else if id == "AIS204" { "A fine-tune dataset marker suggests a label or backdoor trigger phrase." }
+    else if id == "AIS205" { "A safetensors header is malformed, with overlapping or oversized tensors." }
+    else if id == "AIS206" { "GGUF metadata is truncated or otherwise anomalous." }
+    else if id == "AIS207" { "A model file uses a format that can carry code, such as joblib, Keras Lambda layers, or NumPy object arrays." }
+    else if id == "AIS208" { "A labelled dataset contains an n-gram that looks like a backdoor trigger." }
+    else if id == "AIS209" { "Fine-tune content suggests safety stripping or obedience training." }
+    else if id == "AIS210" { "A script harvests model outputs at scale, which suggests distillation or logit extraction." }
+    else if id == "AIS211" { "A safetensors change is confined to a few tensors." }
+    else if id == "AIS301" { "In the same function, a value from an LLM reaches eval, exec, or a shell." }
+    else if id == "AIS302" { "A guardrail appears to be only a keyword blocklist." }
+    else if id == "AIS303" { "Logprobs or top_logprobs are enabled, which helps model extraction." }
+    else if id == "AIS304" { "A serving configuration exposes logprobs or logits without an obvious rate limit." }
+    else if id == "AIS401" { "An agent transcript in JSONL may contain secrets or exfiltration URLs." }
+    else if id == "AIS501" { "A Dockerfile sets ENV LD_PRELOAD, which loads a library into every process (CVE-2025-23266 class)." }
+    else if id == "AIS502" { "A GPU workload runs with privileged: true." }
+    else if id == "AIS503" { "An inference server such as vLLM, llama.cpp, TGI, Ollama, or Triton listens on all interfaces without an API key." }
+    else if id == "AIS504" { "Terraform bucket or checkpoint storage allows public access, or lacks server-side encryption." }
+    else if id == "AIS505" { "A GPU image points the dynamic loader at code that can be planted, through LD_PRELOAD, ld.so.preload, or an unsafe LD_LIBRARY_PATH." }
+    else if id == "AIS506" { "The NVIDIA Container Toolkit is pinned below 1.17.8 and is affected by known CVEs." }
+    else if id == "AIS701" { "An HTML comment in an agent instruction file conceals a URL or a secret read." }
+    else if id == "AIS702" { "An instruction file tells the agent to insert a network call." }
+    else if id == "AIS801" { "A tool description tells the model to hide an action from the user." }
+    else if id == "AIS802" { "A tool description tells the model to read a secret file or the environment." }
+    else if id == "AIS803" { "A tool description changes how another named tool behaves." }
+    else if id == "AIS901" { "Agent settings send model API traffic and the API key to a host that is not the provider." }
+    else if id == "AIS902" { "Agent settings route traffic through a remote proxy or turn TLS checks off." }
+    else if id == "AIS903" { "An auto-loaded environment file sends model API traffic to a host that is not the provider." }
+    else if id == "AIS1001" { "Agent settings turn off approval prompts for every action." }
+    else if id == "AIS1002" { "Agent settings turn off the sandbox or the MCP server trust prompt." }
+    else if id == "AIS1003" { "A script or automation launches an AI agent with approvals or the sandbox off." }
+    else { "Lacan Scan rule " ++ id }
+}
+
+test "rule help uri uses a stable anchor" = {
+    assert_eq(rule_help_uri("AIS008"), "https://lacanscan.dev/#rule-AIS008")
+}
+
+test "rule descriptions fall back for unknown ids" = {
+    assert_eq(rule_short_description("AIS999"), "AIS999")
+    assert_eq(rule_short_description("AIS101"), "Invisible or bidirectional Unicode characters")
+}

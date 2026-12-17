@@ -78,3 +78,116 @@ if for_publish:
 path.write_text(text)
 print(f"fixed {path} (bin=lacan, version={version}, for_publish={for_publish})")
 PY
+
+# Crisp 1.15.0 workarounds for `catch` on fallible std fs calls (read_to_string,
+# fs_write), used by the Crisp read_text and write_file:
+# - submodules name `CrispError` without importing it, so import it from the
+#   crate root where it is used;
+# - a function that catches is emitted as returning Result, and its callers get
+#   `?`, while the test harness calls functions without `?`. Every catch here
+#   handles its error, so unwrap those Result signatures, drop the matching `?`,
+#   and qualify bare read_text/write_file calls emitted in test modules.
+# Harmless once the compiler emits this correctly.
+src_dir="${root}/target/rust/src"
+if [[ -d "$src_dir" ]]; then
+python3 - "$src_dir" <<'PY'
+import pathlib, re, sys
+src = pathlib.Path(sys.argv[1])
+FUNCS = ["read_text", "write_file", "collapse_findings", "resolve_config_text",
+         "scan_path", "scan_path_with_stats", "emit_reports", "emit_github"]
+
+def match_paren(s, i):
+    # s[i] == '(' ; return index of matching ')' skipping string/char literals
+    depth = 0; j = i; n = len(s)
+    while j < n:
+        c = s[j]
+        if c == '"':
+            j += 1
+            while s[j] != '"':
+                if s[j] == '\\': j += 1
+                j += 1
+        elif c == "'":
+            # char literal or lifetime
+            m = re.match(r"'(\\.|[^\\'])'", s[j:])
+            if m: j += len(m.group(0)) - 1
+        elif c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+            if depth == 0: return j
+        j += 1
+    raise ValueError("unbalanced")
+
+def unwrap_ok(s, fname):
+    sig = re.compile(r"fn " + fname + r"\b[^{]*?-> Result<(.*), CrispError> \{")
+    m = sig.search(s)
+    if not m: return s
+    ret = m.group(1).strip()
+    new_sig = m.group(0)[:-1].replace("-> Result<%s, CrispError>" % m.group(1), "" if ret == "()" else "-> " + ret)
+    # find body end
+    start = m.end() - 1
+    # fix script may have inserted imports before, fine
+    depth = 0; j = start
+    while True:
+        c = s[j]
+        if c == '"':
+            j += 1
+            while s[j] != '"':
+                if s[j] == '\\': j += 1
+                j += 1
+        elif c == '{': depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0: break
+        j += 1
+    body = s[start:j+1]
+    k = -1
+    for mm in re.finditer(r"Ok\(", body):
+        if body[match_paren(body, mm.end() - 1) + 1:].lstrip().startswith("=>"):
+            continue
+        k = mm.start()
+    if k < 0: raise SystemExit("no Ok wrapper in " + fname)
+    close = match_paren(body, k + 2)
+    body = body[:k] + body[k+3:close] + body[close+1:]
+    return s[:m.start()] + new_sig + body + s[j+1:]
+
+def strip_q(s):
+    for f in FUNCS:
+        out = []; i = 0
+        pat = re.compile(r"(?<![A-Za-z0-9_])" + f + r"\(")
+        while True:
+            m = pat.search(s, i)
+            if not m: out.append(s[i:]); break
+            close = match_paren(s, m.end() - 1)
+            out.append(s[i:close+1])
+            i = close + 1
+            if i < len(s) and s[i] == '?': i += 1
+        s = "".join(out)
+    return s
+
+for p in sorted(src.rglob("*.rs")):
+    s = p.read_text()
+    orig = s
+    if p == src / "main.rs":
+        s = s.replace("pub fn main() -> Result<(), CrispError> {", "pub fn main() {")
+        s = s.replace("Ok(crate::text::process_exit(0))", "crate::text::process_exit(0)")
+    for f in FUNCS:
+        s = unwrap_ok(s, f)
+    s = strip_q(s)
+    # qualify bare calls emitted by the test harness
+    if p != src / "text.rs":
+        s = re.sub(r"(?<![A-Za-z0-9_:.])(read_text|write_file)\(", r"crate::text::\1(", s)
+    else:
+        # inside text.rs bare calls resolve locally, except nothing to do
+        pass
+    s = s.replace("use crate::CrispError;\n", "")
+    if p != src / "main.rs" and "CrispError" in s:
+        s = "use crate::CrispError;\n" + s
+    if s != orig:
+        p.write_text(s)
+
+PY
+  if grep -rn 'CrispError' "$src_dir" --include='*.rs' | grep -v "^$src_dir/main.rs" | grep -q .; then
+    sed -i 's/^enum CrispError {/pub enum CrispError {/' "$src_dir/main.rs"
+  fi
+fi

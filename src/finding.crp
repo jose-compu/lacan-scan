@@ -109,6 +109,10 @@ pub count_exit_failing(findings, fail_on) = {
 }
 
 -- Concatenate two finding vectors (no &mut param — Crisp emits shared refs for args).
+-- Typed empty list. Crisp 1.15 can infer a bare `out := new()` as vec<str> or JSON
+-- when the pushes sit inside nested ifs, so detectors start from this helper.
+pub no_findings() -> vec<Finding> = new()
+
 pub concat_findings(a, b) -> vec<Finding> = {
     out := new()
     i mut:= 0
