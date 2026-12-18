@@ -1,3 +1,4 @@
+-- lacan:skip=AIS008:pipe-to-shell unit test strings in this module
 -- Pipe-to-shell risk filtering (AIS008) and npm lifecycle hook checks (AIS004),
 -- migrated from crates/lacan_shim/src/{pipe_risk.rs,npm.rs,lib.rs} in v12.3.1.
 
