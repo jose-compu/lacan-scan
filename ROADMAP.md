@@ -1,6 +1,6 @@
 # Lacan Scan roadmap
 
-Last updated 17 December 2026, after v12.2.0. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
+Last updated 18 December 2026, after v12.3.0. This page lists what ships today and what is planned. The issue tracker is the source of truth for scope: every planned item links its issue, and an item with no issue is not planned. Open work is at [open issues](https://github.com/jose-compu/lacan-scan/issues?q=is%3Aissue+is%3Aopen).
 
 ## Versioning rule
 
@@ -12,13 +12,13 @@ Last updated 17 December 2026, after v12.2.0. This page lists what ships today a
 
 New blocking rules arrive only in a major version, so `@v12` never starts failing a mainline after a minor or patch update. Experimental rules report findings but never fail the job. Each issue below names its expected bump.
 
-## Where we are: v12.2.0
+## Where we are: v12.3.0
 
 54 rule ids ship. 31 are blocking at `--fail-on HIGH` or lower; 23 are experimental. Implementation is Crisp plus a Rust shim (regex, tree-sitter for Python and TypeScript, a sandboxed template renderer, binary readers for model files).
 
 | Area | Rules | Notes |
 | --- | --- | --- |
-| Agent and repository execution | `AIS001` git hooks and `core.hooksPath`; `AIS008` reverse-shell and pipe-to-shell primitives; experimental `AIS002` untrusted CI input into an AI step with secrets or write access, or written straight into a `run:` script (12.1.0), `AIS003` VS Code tasks that run on folder open, `AIS004` install-time scripts, `AIS006` unpinned or remote MCP servers, `AIS007` agent permission allow-lists that grant code execution, `AIS009` committed `authorized_keys`, shell startup files, crontabs | `AIS002` and `AIS006` are shipped in a narrow form; the wider cases are in [#159](https://github.com/jose-compu/lacan-scan/issues/159) and [#140](https://github.com/jose-compu/lacan-scan/issues/140) |
+| Agent and repository execution | `AIS001` git hooks and `core.hooksPath`; `AIS008` reverse-shell and pipe-to-shell primitives; experimental `AIS002` untrusted CI input into an AI step with secrets or write access, or written straight into a `run:` script (12.1.0), `AIS003` VS Code tasks that run on folder open, `AIS004` install-time scripts, `AIS006` unpinned or remote MCP servers, auto-approved wildcard or write/command tools, and inline secrets in `env`/`headers` (12.3.0, #140), `AIS007` agent permission allow-lists that grant code execution, `AIS009` committed `authorized_keys`, shell startup files, crontabs | `AIS002` wider cases are in [#159](https://github.com/jose-compu/lacan-scan/issues/159) |
 | Prompt and instruction injection | `AIS101` invisible and bidirectional Unicode; `AIS102` override phrases; `AIS103` chat control tokens; `AIS105` text aimed at safety reviewers; `AIS106` chat-template injection primitives; `AIS108` special-token tokenization; `AIS109` payloads hidden in encodings; experimental `AIS104` data reaching a system prompt, `AIS107` content-dependent chat templates, `AIS110` RAG text addressed to the model | `AIS104` is same-function only |
 | Instruction-file backdoors (v8) | `AIS701` concealed comment in an agent rules file; `AIS702` instruction to add a network call | Blocking; only on agent instruction files |
 | Poisoned tool definitions (v9) | `AIS801` tool description hides an action from the user; `AIS802` tool description makes the model read a secret file or the environment; experimental `AIS803` tool description changes how another tool sends data | Only on tool definitions in Python, JavaScript, TypeScript and JSON; test files are out of scope |
@@ -66,7 +66,6 @@ Each rule ships experimental first, with pass and fail fixtures and a precision 
 | Item | Issue | Bump |
 | --- | --- | --- |
 | Unsafe deserialization calls in source code (replaces #116, closed before a rule shipped) | [#139](https://github.com/jose-compu/lacan-scan/issues/139) | MINOR |
-| `AIS006`: MCP auto-approved tools and inline secrets | [#140](https://github.com/jose-compu/lacan-scan/issues/140) | MINOR |
 | `AIS005`: skills and agent hooks that run commands when loaded, including dynamic context injection in skill files | [#9](https://github.com/jose-compu/lacan-scan/issues/9) | MINOR |
 | `AIS002`: untrusted CI input through `$GITHUB_ENV`, step outputs, and reusable workflows | [#159](https://github.com/jose-compu/lacan-scan/issues/159) | MINOR |
 | `AIS104`: other prompt concatenation beyond same-function flow | [#13](https://github.com/jose-compu/lacan-scan/issues/13) | MINOR |

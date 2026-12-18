@@ -235,7 +235,7 @@ parse_args(argv: vec<str>) = {
 rule_enabled_with(opts, skip: vec<str>, id: str, pack: str) = {
     if id in skip {
         false
-    } else if len(vec_of(opts.rules)) == 0 {
+    } else if len(opts.rules) == 0 {
         true
     } else {
         has_item(opts.rules, id) || has_item(opts.rules, pack)
@@ -358,12 +358,10 @@ has_item(xs: vec<str>, item: str) = item in xs
 
 -- Crisp 1.15 lowers len() of a record field as a JSON length; pass the field
 -- through a typed parameter first.
-vec_of(xs: vec<str>) -> vec<str> = xs
-
 emit_reports(result, opts) = {
     findings := result.findings
     i mut:= 0
-    while i < len(vec_of(opts.outputs)) {
+    while i < len(opts.outputs) {
         fmt := opts.outputs[i]
         if fmt == "cli" {
             print_line(render_text(findings))

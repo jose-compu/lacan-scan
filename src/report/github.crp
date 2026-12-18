@@ -116,7 +116,7 @@ order_by_severity(findings) -> vec<int> = {
         while i < len(findings) {
             f := findings[i]
             if severity_rank(f.severity) == rank {
-                push(out, i + 0)
+                push(out, i)
             }
             i = i + 1
         }

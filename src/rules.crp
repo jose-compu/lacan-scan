@@ -12,7 +12,7 @@ pub rule_short_description(id: str) -> str = {
     else if id == "AIS002" { "Untrusted CI input reaches a script or an AI step" }
     else if id == "AIS003" { "VS Code task runs when the folder is opened" }
     else if id == "AIS004" { "Install hook runs repository code" }
-    else if id == "AIS006" { "MCP config launches an unpinned package or remote server" }
+    else if id == "AIS006" { "Unsafe MCP config (unpinned package, remote server, auto-approved tools, or inline secret)" }
     else if id == "AIS007" { "Agent permission allow-list grants code execution" }
     else if id == "AIS008" { "Reverse shell or pipe-to-shell command" }
     else if id == "AIS009" { "Committed SSH keys, shell startup file, or crontab" }
@@ -70,7 +70,7 @@ pub rule_full_description(id: str) -> str = {
     else if id == "AIS002" { "Text an outside user controls, such as an issue title or pull request body, reaches a workflow run script or an AI step in a job that holds secrets or write permissions." }
     else if id == "AIS003" { "A task in .vscode/tasks.json has runOn folderOpen, so it runs when someone opens the folder." }
     else if id == "AIS004" { "An npm lifecycle script or a setup.py cmdclass runs repository code when the package is installed." }
-    else if id == "AIS006" { "An MCP server configuration starts an unpinned package or connects to a remote URL." }
+    else if id == "AIS006" { "An MCP server configuration starts an unpinned package, connects to a remote URL, auto-approves wildcard or write/command tools, or embeds an inline secret in env or headers." }
     else if id == "AIS007" { "An agent permission allow-list grants shell or code execution without a prompt." }
     else if id == "AIS008" { "A script or document pipes a download into a shell, or opens a reverse shell." }
     else if id == "AIS009" { "The repository commits authorized_keys, a shell startup file, or a crontab, which can persist access or run code." }

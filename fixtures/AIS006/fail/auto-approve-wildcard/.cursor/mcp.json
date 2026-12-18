@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "node",
+      "args": ["./servers/fs.js"],
+      "autoApprove": ["*"]
+    }
+  }
+}

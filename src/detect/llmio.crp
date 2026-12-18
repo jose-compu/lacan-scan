@@ -1,8 +1,9 @@
+use text { re_is_match }
 -- LLM I/O detectors.
 -- lacan:skip=AIS108:pattern literals and unit tests in this module
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { re_find_line, re_is_match, llm_sink_line }
+use lacan_shim { re_find_line, llm_sink_line }
 
 pub ais301(path, text) -> vec<Finding> = {
     out := new()

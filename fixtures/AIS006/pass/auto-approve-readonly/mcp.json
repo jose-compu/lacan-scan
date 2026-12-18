@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "docs": {
+      "command": "node",
+      "args": ["./servers/docs.js"],
+      "autoApprove": ["read_file", "list_directory", "search_docs", "get_status"]
+    }
+  }
+}

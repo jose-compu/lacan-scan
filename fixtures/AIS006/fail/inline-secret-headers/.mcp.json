@@ -1,0 +1,11 @@
+{
+  "servers": {
+    "internal-api": {
+      "command": "node",
+      "args": ["./servers/api.js"],
+      "headers": {
+        "Authorization": "Bearer tok_9kLm2nPq4rSt6vWx8yZa3bCd5eFg7hJk"
+      }
+    }
+  }
+}

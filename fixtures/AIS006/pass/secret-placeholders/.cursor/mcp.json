@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "api": {
+      "command": "node",
+      "args": ["./servers/api.js"],
+      "env": {
+        "OPENAI_API_KEY": "${OPENAI_API_KEY}",
+        "GITHUB_TOKEN": "$GITHUB_TOKEN",
+        "OPTIONAL_TOKEN": "",
+        "DEMO_KEY": "your-key-here",
+        "SERVICE_URL": "https://api.example.com/v1"
+      },
+      "headers": {
+        "Authorization": "Bearer ${API_TOKEN}",
+        "X-Custom-Key": "<your-api-key>"
+      }
+    }
+  }
+}

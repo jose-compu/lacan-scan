@@ -124,7 +124,7 @@ pub sarif_security_severity(severity: str) -> str = {
 
 pub cli_args() -> vec<str> = argv()
 
-pub process_exit(code: int) -> () = exit(code + 0)
+pub process_exit(code: int) -> () = exit(code)
 
 pub tool_version() -> str = pkg_version()
 
@@ -314,7 +314,7 @@ test "sarif_security_severity scores" = {
 
 one_int(x: int) -> vec<int> = {
     out := new()
-    push(out, x + 0)
+    push(out, x)
     out
 }
 
@@ -708,3 +708,5 @@ pub pipe_line_doc_installer(line: str) -> bool = {
     }
     ok
 }
+
+pub re_is_match(pattern: str, text: str) -> bool = is_match(regex(pattern), text)
