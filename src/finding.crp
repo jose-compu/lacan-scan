@@ -114,7 +114,7 @@ pub count_exit_failing(findings, fail_on) = {
 pub no_findings() -> vec<Finding> = new()
 
 pub concat_findings(a: vec<Finding>, b: vec<Finding>) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     i mut:= 0
     while i < len(a) {
         f := a[i]
@@ -131,7 +131,7 @@ pub concat_findings(a: vec<Finding>, b: vec<Finding>) -> vec<Finding> = {
 }
 
 pub singleton_finding(f: Finding) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     push(out, make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, f.message))
     out
 }

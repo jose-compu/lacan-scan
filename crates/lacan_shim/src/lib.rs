@@ -3,7 +3,6 @@
 
 mod artifacts;
 mod flow;
-mod inject_match;
 mod agent_perms;
 mod endpoint;
 mod approval;
@@ -22,7 +21,6 @@ pub use ci_takeover::{ci_detail, ci_line};
 pub use gpu_infra::{infra_detail, infra_line};
 pub use tool_poison::{tool_conceal_line, tool_secret_read_line, tool_shadow_line};
 pub use flow::llm_sink_line;
-pub use inject_match::{control_token_line, instruction_override_line};
 pub use model_load::{hf_trust_remote_code_lines, hf_unpinned_from_pretrained_lines};
 pub use npm::npm_lifecycle_hook_line;
 pub use pipe_risk::{line_is_pipe_shell_risk, pipe_to_shell_risk_line};
@@ -201,12 +199,6 @@ fn read_text(path: &str, max_bytes: i64) -> String {
         return String::new();
     }
     fs::read_to_string(path).unwrap_or_default()
-}
-
-pub fn re_is_match(pattern: &str, text: &str) -> bool {
-    Regex::new(pattern)
-        .map(|re| re.is_match(text))
-        .unwrap_or(false)
 }
 
 /// 1-based line of first match, or 0 if none / bad pattern.

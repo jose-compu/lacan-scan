@@ -254,7 +254,7 @@ pub render_sarif_text(findings, version: str, help_uris: vec<str>, shorts: vec<s
         f := findings[i]
         push(c_ids, "{f.id}")
         push(c_files, "{f.file}")
-        push(c_lines, f.line + 0)
+        push(c_lines, f.line)
         i = i + 1
     }
     fps := sarif_fingerprints(c_ids, c_files, c_lines)
@@ -267,7 +267,7 @@ pub render_sarif_text(findings, version: str, help_uris: vec<str>, shorts: vec<s
         id := "{f.id}"
         if !(id in seen) {
             seen = str_vec_push(seen, id)
-            push(rules, i + 0)
+            push(rules, i)
         }
         i = i + 1
     }

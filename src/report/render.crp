@@ -167,7 +167,7 @@ test "render_sarif adds a hashed partial fingerprint" = {
 
 one_int(n: int) -> vec<int> = {
     out := new()
-    push(out, n + 0)
+    push(out, n)
     out
 }
 

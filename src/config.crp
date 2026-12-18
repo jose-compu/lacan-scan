@@ -147,7 +147,7 @@ trim_dot_slash(spec: str) -> str = {
 -- Path spec: exact suffix, dir/, dir/**, *.ext, or *.
 pub path_matches_spec(path_in: str, spec_in: str) -> bool = {
     path := replace(path_in, "\\", "/")
-    spec := replace(trim_dot_slash(trim(spec_in)), "\\", "/")
+    spec := normalize_slashes(trim_dot_slash(trim(spec_in)))
     if spec == "" {
         return false
     }

@@ -2,8 +2,8 @@
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
 use detect.mcp { ais006_config_findings }
-use lacan_shim { agent_permission_line, agent_permission_entry, re_find_line, re_is_match, pipe_line_regex_def, npm_lifecycle_hook_line, line_is_pipe_shell_risk }
-use text {
+use lacan_shim { agent_permission_line, agent_permission_entry, re_find_line, pipe_line_regex_def, npm_lifecycle_hook_line, line_is_pipe_shell_risk }
+use text { re_is_match, 
     gha_step_item_line, mcp_remote_url_allowed, path_basename, path_extension, read_text,
     pipe_line_trusted, pipe_line_doc_installer }
 
@@ -124,8 +124,8 @@ ais002_step_hit(step, step_start, elevated) -> int = {
 }
 
 -- v7.1 experimental: untrusted CI input → AI step → secrets/write in one job (Crisp).
-pub ais002(path, text) -> vec<Finding> = {
-    out := new()
+pub ais002(path: str, text: str) -> vec<Finding> = {
+    out := no_findings()
     if has_skip(text, "AIS002") {
         out
     } else {
