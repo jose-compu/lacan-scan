@@ -13,7 +13,7 @@ fi
 
 echo "== version =="
 "$bin" --version | tee /tmp/lacan-e2e-version.txt
-grep -F 'lacan 12.2.0' /tmp/lacan-e2e-version.txt
+grep -F 'lacan 12.3.0' /tmp/lacan-e2e-version.txt
 
 echo "== help =="
 help_out="$("$bin" --help)"
@@ -146,6 +146,23 @@ grep -F 'previous summary' "$tmp/summary.md" >/dev/null
 grep -F '| Severity | Findings |' "$tmp/summary.md" >/dev/null
 test "$(grep -c '^::error\|^::warning' "$tmp/ann.txt")" -eq 2
 grep -F 'more findings are not annotated' "$tmp/ann.txt" >/dev/null
+
+
+echo "== AIS006 MCP auto-approve and inline secrets (v12.3.0, #140) =="
+for d in auto-approve-wildcard auto-approve-exec inline-secret-env inline-secret-headers; do
+  out="$("$bin" scan "$root/fixtures/AIS006/fail/$d" --fail-on LOW --output cli)"
+  printf '%s\n' "$out" | grep -F 'Check: AIS006' >/dev/null
+done
+if "$bin" scan "$root/fixtures/AIS006/fail/inline-secret-env" --fail-on LOW --output cli | grep -F 'sk-proj-' >/dev/null; then
+  echo "AIS006 leaked secret value in output" >&2
+  exit 1
+fi
+for d in auto-approve-readonly secret-placeholders; do
+  out="$("$bin" scan "$root/fixtures/AIS006/pass/$d" --fail-on LOW --output cli)"
+  printf '%s\n' "$out" | grep -F 'failed checks: 0' >/dev/null
+done
+"$bin" scan "$root/fixtures/AIS006/fail/auto-approve-wildcard" --fail-on LOW --output sarif --sarif-file "$tmp/ais006.sarif"
+grep -q '"helpUri": "https://lacanscan.dev/#rule-AIS006"' "$tmp/ais006.sarif"
 
 if [[ "$fail_rc" -ne 0 ]]; then
   echo "e2e fixture matrix failed" >&2
