@@ -456,7 +456,7 @@ test "write_file reports failure for an unwritable path" = {
 
 -- Character index of the first occurrence of needle in s at or after start, or
 -- -1. Works for non-ASCII text, unlike byte offsets.
-char_find_from(s: str, needle: str, start: int) -> int = {
+pub char_find_from(s: str, needle: str, start: int) -> int = {
     cs := chars(s)
     ns := chars(needle)
     n := len(cs)

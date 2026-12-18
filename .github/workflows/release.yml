@@ -111,15 +111,14 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 12.3.0
+            ## 12.3.1
 
-            Expanded `AIS006` MCP configuration checks and Crisp 1.15.1 build upgrade. No new blocking rules.
+            Maintenance patch with no change in findings. Built with Crisp 1.15.1 (MSRV 1.88).
 
-            - **MCP auto-approved tools (`AIS006`, #140).** `AIS006` (MEDIUM, experimental, non-blocking) now inspects `mcp.json`, `.mcp.json`, `.cursor/mcp.json`, and `claude_desktop_config.json` for servers that pre-approve tools (`autoApprove`, `alwaysAllow`, and related keys) with a wildcard or with tools that write files or run commands. Narrow approve-lists of read-only tools stay clean.
-            - **MCP inline secrets (`AIS006`, #140).** Flags `env` and `headers` entries whose value looks like a literal token (known provider prefixes or long high-entropy strings) instead of an environment variable reference. Placeholders (`${API_KEY}`, `$API_KEY`, empty strings, `your-key-here`, and similar) stay clean. Finding messages name the server and the key, never the secret value.
-            - **Crisp 1.15.1 and smaller Rust shim.** Upgraded builds to `crisp-lang 1.15.1` (MSRV 1.88, so CI and release workflows no longer install Rust 1.95), dropped fixed 1.15.0 workarounds, and ported `re_is_match` and `inject_match.rs` from the Rust shim to Crisp (-100 lines of Rust). All 860 baseline corpus reports remain byte-identical.
+            - **More of the scanner in Crisp (-1,090 lines of Rust).** Migrated the AIS008 pipe-to-shell risk filter and regex-definition check (`pipe_risk.rs`, `pipe_line_regex_def`), the AIS004 npm lifecycle hook check (`npm.rs`), and the AIS503/AIS505/AIS506 GPU and inference infrastructure detectors (`gpu_infra.rs`) from `crates/lacan_shim` to Crisp (`src/detect/pipe_npm.crp`, `src/detect/gpu.crp`). The Rust shim dropped from 6,502 to 5,412 lines.
+            - **Byte-for-byte identical output.** Rule ids, severities, messages, line numbers, exit codes, SARIF fingerprints, and CLI/JSON/SARIF/JUnit reports are identical to v12.3.0 across all 868 corpus reports.
 
-            Thanks to everyone who filed feedback and helped shape MCP configuration checks.
+            Thanks to everyone using and testing Lacan Scan and helping push more of the scanner into Crisp.
 
             ## GitHub Action
             ```yaml
@@ -134,7 +133,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.3.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.3.1"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:

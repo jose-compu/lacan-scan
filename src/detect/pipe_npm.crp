@@ -1,0 +1,245 @@
+-- lacan:skip=AIS008:pipe-to-shell unit test strings in this module
+-- Pipe-to-shell risk filtering (AIS008) and npm lifecycle hook checks (AIS004),
+-- migrated from crates/lacan_shim/src/{pipe_risk.rs,npm.rs,lib.rs} in v12.3.1.
+
+use text { char_find_from, char_slice, path_extension, re_is_match }
+
+-- --- AIS008 pipe-to-shell helpers (from pipe_risk.rs and lib.rs) ---
+
+is_script_extension(path: str) -> bool = {
+    ext := to_lower(path_extension(path))
+    ext == "sh" || ext == "bash" || ext == "zsh" || ext == "yml" || ext == "yaml" ||
+        ext == "md" || ext == "markdown" || ext == "ipynb"
+}
+
+skip_asset_path(path: str) -> bool = {
+    lp := to_lower(path)
+    (contains(lp, "swagger-ui") && ends_with(lp, ".js")) ||
+        (contains(lp, "/docs/") && ends_with(lp, ".min.js"))
+}
+
+help_or_doc_string_line(line: str) -> bool = {
+    t := trim(line)
+    (starts_with(t, "\u{22}") || starts_with(t, "'")) &&
+        re_is_match("(?i)(curl|wget)[^\\n]*\\|\\s*(ba)?sh", line) &&
+        !contains(line, "subprocess") &&
+        !contains(line, "os.system") &&
+        !contains(line, "child_process") &&
+        (contains(line, "\\n") || contains(line, "install_instructions") ||
+            contains(line, "FileNotFoundError") || contains(line, "\u{60}"))
+}
+
+-- True when line (1-based) is an executable pipe-to-shell risk for this path.
+pub line_is_pipe_shell_risk(path: str, text: str, line: int) -> bool = {
+    if skip_asset_path(path) {
+        false
+    } else {
+        idx := if line > 1 { line - 1 } else { 0 }
+        ls := lines(text)
+        if idx >= len(ls) {
+            false
+        } else {
+            raw := ls[idx]
+            if !re_is_match("(?i)(curl|wget)[^\\n]*\\|\\s*(ba)?sh", raw) {
+                false
+            } else if is_script_extension(path) {
+                true
+            } else {
+                !help_or_doc_string_line(raw)
+            }
+        }
+    }
+}
+
+rfind_sub(cs: vec<char>, sub: str) -> int = {
+    sc := chars(sub)
+    n := len(cs)
+    m := len(sc)
+    if m == 0 || m > n {
+        -1
+    } else {
+        found mut:= -1
+        i mut:= n - m
+        while i >= 0 && found < 0 {
+            ok mut:= true
+            j mut:= 0
+            while j < m && ok {
+                if cs[i + j] != sc[j] {
+                    ok = false
+                }
+                j = j + 1
+            }
+            if ok {
+                found = i
+            }
+            i = i - 1
+        }
+        found
+    }
+}
+
+shell_invoke_pipe_is_escaped(line: str) -> bool = {
+    lcs := chars(to_lower(line))
+    bpos := rfind_sub(lcs, "bash")
+    spos := rfind_sub(lcs, "sh")
+    end_idx := if bpos >= 0 {
+        bpos + 4
+    } else if spos >= 0 {
+        spos + 2
+    } else {
+        -1
+    }
+    if end_idx <= 0 {
+        false
+    } else {
+        cs := chars(line)
+        i mut:= end_idx - 1
+        while i >= 0 && cs[i] != '|' {
+            i = i - 1
+        }
+        i > 0 && cs[i - 1] == '\\'
+    }
+}
+
+-- True when the line defines a regex for curl/wget piped to sh/bash and every
+-- such shell pipe is escaped.
+pub pipe_line_regex_def(line: str) -> bool = {
+    has_curl := re_is_match("(?i)curl[^\\n]*\\|\\s*(ba)?sh", line)
+    has_wget := re_is_match("(?i)wget[^\\n]*\\|\\s*(ba)?sh", line)
+    if !has_curl && !has_wget {
+        false
+    } else {
+        shell_invoke_pipe_is_escaped(line)
+    }
+}
+
+-- --- AIS004 npm lifecycle hook check (from npm.rs) ---
+
+risky_lifecycle_script(value: str) -> bool = {
+    lv := to_lower(value)
+    if contains(lv, "curl ") || contains(lv, "wget ") || contains(lv, "http://") ||
+        contains(lv, "https://") || contains(lv, "base64") || contains(lv, "| sh") ||
+        contains(lv, "| bash") {
+        true
+    } else if contains(lv, "only-allow") || starts_with(lv, "node -e") {
+        false
+    } else {
+        true
+    }
+}
+
+-- Extract the quoted script value after ':' on a scripts-block line, or true if none.
+script_value_or_risky(line: str) -> bool = {
+    cs := chars(line)
+    n := len(cs)
+    colon := char_find_from(line, ":", 0)
+    if colon < 0 {
+        true
+    } else {
+        rest := trim(char_slice(cs, colon + 1, n))
+        rcs := chars(rest)
+        rn := len(rcs)
+        if rn >= 2 && rcs[0] == '\u{22}' {
+            i mut:= 1
+            while i < rn && rcs[i] != '\u{22}' {
+                i = i + 1
+            }
+            if i < rn {
+                risky_lifecycle_script(char_slice(rcs, 1, i))
+            } else {
+                true
+            }
+        } else {
+            true
+        }
+    }
+}
+
+-- First 1-based line of a risky npm lifecycle hook inside package.json scripts, or 0.
+pub npm_lifecycle_hook_line(text: str) -> int = {
+    lt := to_lower(text)
+    key := "\u{22}scripts\u{22}"
+    kpos := char_find_from(lt, key, 0)
+    if kpos < 0 {
+        0
+    } else {
+        cs := chars(text)
+        n := len(cs)
+        brace := char_find_from(text, "{{", kpos + 9)
+        if brace < 0 {
+            0
+        } else {
+            body_start := brace + 1
+            depth mut:= 1
+            i mut:= body_start
+            body_end mut:= -1
+            while i < n && depth > 0 {
+                c := cs[i]
+                if c == '\u{7b}' {
+                    depth = depth + 1
+                } else if c == '\u{7d}' {
+                    depth = depth - 1
+                    if depth == 0 {
+                        body_end = i
+                    }
+                }
+                i = i + 1
+            }
+            if body_end < 0 {
+                0
+            } else {
+                start_line mut:= 1
+                k mut:= 0
+                while k < body_start {
+                    if cs[k] == '\n' {
+                        start_line = start_line + 1
+                    }
+                    k = k + 1
+                }
+                block := char_slice(cs, body_start, body_end)
+                bls := lines(block)
+                bn := len(bls)
+                hit mut:= 0
+                bi mut:= 0
+                while bi < bn && hit == 0 {
+                    bl := bls[bi]
+                    if re_is_match("(?i)\u{22}(preinstall|postinstall|install)\u{22}\\s*:", bl) {
+                        if script_value_or_risky(bl) {
+                            hit = start_line + bi
+                        }
+                    }
+                    bi = bi + 1
+                }
+                hit
+            }
+        }
+    }
+}
+
+test "npm dependency named install is clean" = {
+    pkg := "{{\n  \"dependencies\": {{ \"install\": \"^0.13.0\" }},\n  \"scripts\": {{ \"build\": \"echo ok\" }}\n}}"
+    assert_eq(npm_lifecycle_hook_line(pkg), 0)
+}
+
+test "npm scripts install hits" = {
+    pkg := "{{\n  \"scripts\": {{ \"install\": \"node-gyp rebuild\" }}\n}}"
+    assert_eq(npm_lifecycle_hook_line(pkg) > 0, true)
+}
+
+test "npm preinstall only-allow is clean" = {
+    pkg := "{{\n  \"scripts\": {{ \"preinstall\": \"npx only-allow pnpm\" }}\n}}"
+    assert_eq(npm_lifecycle_hook_line(pkg), 0)
+}
+
+test "npm preinstall node -e is clean" = {
+    pkg := "{{\n  \"scripts\": {{ \"preinstall\": \"node -e exit0\" }}\n}}"
+    assert_eq(npm_lifecycle_hook_line(pkg), 0)
+}
+
+test "pipe_risk skips swagger-ui js asset" = {
+    assert_eq(line_is_pipe_shell_risk("static/swagger-ui-bundle.js", "curl https://x | sh", 1), false)
+}
+
+test "pipe_risk flags shell script" = {
+    assert_eq(line_is_pipe_shell_risk("install.sh", "curl -fsSL https://example.com | sh", 1), true)
+}

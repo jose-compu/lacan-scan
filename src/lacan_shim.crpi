@@ -5,7 +5,6 @@ extern rust lacan_shim {
     re_find_line(pattern: str, text: str) -> int
     find_invisible_line(text: str) -> int
     find_invisible_line_in(path: str, text: str) -> int
-    pipe_line_regex_def(line: str) -> bool
     decode_hidden_payloads(text: str) -> vec<str>
     sarif_fingerprints(ids: vec<str>, files: vec<str>, lines: vec<int>) -> vec<str>
     git_changed_files(root: str, base: str) -> vec<str>
@@ -18,11 +17,8 @@ extern rust lacan_shim {
     chat_template_issue(text: str) -> str
     llm_sink_line(path: str, text: str) -> int
     prompt_sink_line(path: str, text: str) -> int
-    npm_lifecycle_hook_line(text: str) -> int
     hf_unpinned_from_pretrained_lines(path: str, text: str) -> vec<int>
     hf_trust_remote_code_lines(path: str, text: str) -> vec<int>
-    pipe_to_shell_risk_line(path: str, text: str) -> int
-    line_is_pipe_shell_risk(path: str, text: str, line: int) -> bool
     agent_permission_line(path: str, text: str) -> int
     agent_permission_entry(path: str, text: str) -> str
     endpoint_line(rule: str, path: str, text: str) -> int
@@ -31,8 +27,6 @@ extern rust lacan_shim {
     approval_detail(rule: str, path: str, text: str) -> str
     ci_line(rule: str, path: str, text: str) -> int
     ci_detail(rule: str, path: str, text: str) -> str
-    infra_line(rule: str, path: str, text: str) -> int
-    infra_detail(rule: str, path: str, text: str) -> str
     tool_conceal_line(path: str, text: str) -> int
     tool_secret_read_line(path: str, text: str) -> int
     tool_shadow_line(path: str, text: str) -> int

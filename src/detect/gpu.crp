@@ -1,0 +1,820 @@
+-- AIS503, AIS505, AIS506: GPU and inference infrastructure detectors,
+-- migrated from crates/lacan_shim/src/gpu_infra.rs in v12.3.1.
+
+use text { char_find_from, char_slice, re_is_match }
+use report.jsonout { char_code_of }
+
+type GpuHit = {
+    gpu_line: int
+    gpu_msg: str
+}
+
+type NumLine = {
+    nl_num: int
+    nl_text: str
+}
+
+empty_hits() -> vec<GpuHit> = new()
+empty_num_lines() -> vec<NumLine> = new()
+empty_units() -> vec<vec<NumLine>> = new()
+empty_strs() -> vec<str> = new()
+
+make_hit(line: int, msg: str) -> GpuHit = GpuHit {
+    gpu_line: line
+    gpu_msg: "{msg}"
+}
+
+make_nl(num: int, text: str) -> NumLine = NumLine {
+    nl_num: num
+    nl_text: "{text}"
+}
+
+-- --- Path classification ---
+
+gpu_norm(path: str) -> str = to_lower(normalize_slashes(path))
+
+gpu_base(p: str) -> str = {
+    cs := chars(p)
+    n := len(cs)
+    i mut:= n - 1
+    while i >= 0 && cs[i] != '/' {
+        i = i - 1
+    }
+    char_slice(cs, i + 1, n)
+}
+
+gpu_ext(base: str) -> str = {
+    cs := chars(base)
+    n := len(cs)
+    i mut:= n - 1
+    while i >= 0 && cs[i] != '.' {
+        i = i - 1
+    }
+    if i < 0 {
+        ""
+    } else {
+        char_slice(cs, i + 1, n)
+    }
+}
+
+gpu_excluded(p: str) -> bool = {
+    q := "/" ++ p
+    contains(q, "/test/") || contains(q, "/tests/") || contains(q, "/__tests__/") ||
+        contains(q, "/testdata/") || contains(q, "/example/") || contains(q, "/examples/") ||
+        contains(q, "/sample/") || contains(q, "/samples/") || contains(q, "/docs/") ||
+        contains(q, "/doc/")
+}
+
+gpu_kind(path: str) -> str = {
+    p := gpu_norm(path)
+    if gpu_excluded(p) {
+        ""
+    } else {
+        base := gpu_base(p)
+        ext := gpu_ext(base)
+        if base == "dockerfile" || base == "containerfile" ||
+            starts_with(base, "dockerfile.") || starts_with(base, "containerfile.") ||
+            ext == "dockerfile" {
+            "docker"
+        } else if (ext == "yml" || ext == "yaml") &&
+            (starts_with(base, "docker-compose") || starts_with(base, "compose")) {
+            "compose"
+        } else if ext == "yml" || ext == "yaml" {
+            "yaml"
+        } else if ext == "sh" || ext == "bash" || ext == "zsh" {
+            "shell"
+        } else if ext == "tf" || ext == "tofu" || ext == "hcl" || ext == "j2" ||
+            ext == "cfg" || ext == "ini" || ext == "conf" || base == "user-data" {
+            "other"
+        } else {
+            ""
+        }
+    }
+}
+
+is_comment(line: str) -> bool = {
+    t := trim(line)
+    starts_with(t, "#") || starts_with(t, "//")
+}
+
+leading_spaces(line: str) -> int = {
+    cs := chars(line)
+    n := len(cs)
+    i mut:= 0
+    while i < n && (cs[i] == ' ' || cs[i] == '\t') {
+        i = i + 1
+    }
+    i
+}
+
+trim_end_ws(line: str) -> str = {
+    cs := chars(line)
+    i mut:= len(cs)
+    while i > 0 && (cs[i - 1] == ' ' || cs[i - 1] == '\t' || cs[i - 1] == '\r') {
+        i = i - 1
+    }
+    char_slice(cs, 0, i)
+}
+
+trim_start_ws(line: str) -> str = {
+    cs := chars(line)
+    n := len(cs)
+    i mut:= 0
+    while i < n && (cs[i] == ' ' || cs[i] == '\t') {
+        i = i + 1
+    }
+    char_slice(cs, i, n)
+}
+
+-- --- AIS503: exposed inference servers ---
+
+flat_unit(unit: vec<NumLine>) -> str = {
+    parts := empty_strs()
+    for nl in unit {
+        if !is_comment(nl.nl_text) {
+            t0 := trim(nl.nl_text)
+            t1 := if ends_with(t0, "\\") {
+                tcs := chars(t0)
+                trim(char_slice(tcs, 0, len(tcs) - 1))
+            } else {
+                t0
+            }
+            t2 mut:= t1
+            while starts_with(t2, "- ") {
+                t2cs := chars(t2)
+                t2 = trim_start_ws(char_slice(t2cs, 2, len(t2cs)))
+            }
+            cps := empty_strs()
+            for c in chars(t2) {
+                if c == '\u{22}' || c == '\'' || c == '[' || c == ']' || c == ',' {
+                    push(cps, " ")
+                } else {
+                    push(cps, "{c}")
+                }
+            }
+            push(parts, join(cps, ""))
+        }
+    }
+    " " ++ join(parts, " ") ++ " "
+}
+
+first_matching_line(unit: vec<NumLine>, pat: str) -> int = {
+    hit mut:= 0
+    i mut:= 0
+    n := len(unit)
+    while i < n && hit == 0 {
+        nl := unit[i]
+        if !is_comment(nl.nl_text) && re_is_match(pat, nl.nl_text) {
+            hit = nl.nl_num
+        }
+        i = i + 1
+    }
+    hit
+}
+
+public_port(unit: vec<NumLine>) -> int = {
+    host_loop mut:= false
+    for nl in unit {
+        if re_is_match("host_ip\\s*:\\s*[\u{22}']?(?:127\\.|localhost|::1|\\[::1\\])", nl.nl_text) {
+            host_loop = true
+        }
+    }
+    in_ports mut:= false
+    ports_indent mut:= 0
+    hit mut:= 0
+    i mut:= 0
+    n := len(unit)
+    while i < n && hit == 0 {
+        nl := unit[i]
+        l := nl.nl_text
+        if !is_comment(l) && trim(l) != "" {
+            ind := leading_spaces(l)
+            if re_is_match("^\\s*ports\\s*:", l) {
+                in_ports = true
+                ports_indent = ind
+            } else if in_ports {
+                if ind <= ports_indent && !starts_with(trim_start_ws(l), "-") {
+                    in_ports = false
+                } else if re_is_match("^\\s*-\\s*[\u{22}']?(?:(?:[0-9.]+|\\[[0-9a-fA-F:]+\\]|localhost):)?\\d+(?:-\\d+)?:\\d+", l) {
+                    if !re_is_match("^\\s*-\\s*[\u{22}']?(?:127\\.[0-9.]+|localhost|\\[::1\\]):\\d+", l) {
+                        hit = nl.nl_num
+                    }
+                } else if re_is_match("^\\s*-?\\s*published\\s*:", l) && !host_loop {
+                    hit = nl.nl_num
+                }
+            }
+        }
+        i = i + 1
+    }
+    hit
+}
+
+split_units(text: str, k: str) -> vec<vec<NumLine>> = {
+    ls := lines(text)
+    all := empty_num_lines()
+    i mut:= 0
+    while i < len(ls) {
+        push(all, make_nl(i + 1, ls[i]))
+        i = i + 1
+    }
+    out := empty_units()
+    if k == "compose" {
+        in_services mut:= false
+        svc_indent mut:= -1
+        cur := empty_num_lines()
+        has_cur mut:= false
+        for nl in all {
+            l := nl.nl_text
+            if trim(l) == "" || is_comment(l) {
+                if has_cur {
+                    push(cur, make_nl(nl.nl_num, l))
+                }
+            } else {
+                ind := leading_spaces(l)
+                if ind == 0 {
+                    if has_cur {
+                        push(out, cur)
+                        cur = empty_num_lines()
+                        has_cur = false
+                    }
+                    in_services = trim_end_ws(l) == "services:"
+                    svc_indent = -1
+                } else if in_services {
+                    if svc_indent < 0 {
+                        svc_indent = ind
+                    }
+                    if ind == svc_indent {
+                        if has_cur {
+                            push(out, cur)
+                        }
+                        cur = empty_num_lines()
+                        push(cur, make_nl(nl.nl_num, l))
+                        has_cur = true
+                    } else if has_cur {
+                        push(cur, make_nl(nl.nl_num, l))
+                    }
+                }
+            }
+        }
+        if has_cur {
+            push(out, cur)
+        }
+        out
+    } else if k == "yaml" {
+        cur := empty_num_lines()
+        for nl in all {
+            l := nl.nl_text
+            if trim_end_ws(l) == "---" {
+                push(out, cur)
+                cur = empty_num_lines()
+            } else {
+                push(cur, make_nl(nl.nl_num, l))
+            }
+        }
+        push(out, cur)
+        out
+    } else {
+        push(out, all)
+        out
+    }
+}
+
+server_has_key(f: str, idx: int) -> bool = {
+    if idx == 0 {
+        re_is_match("(?:^|\\s)--api-key(?:\\s|=|$)", f) ||
+            re_is_match("(?:^|[^A-Za-z0-9_])VLLM_API_KEY(?:[^A-Za-z0-9_]|$)", f)
+    } else if idx == 1 {
+        re_is_match("(?:^|\\s)--api-key(?:\\s|=|$)", f) ||
+            re_is_match("(?:^|\\s)--api-key-file(?:\\s|=|$)", f) ||
+            re_is_match("(?:^|[^A-Za-z0-9_])LLAMA_API_KEY(?:[^A-Za-z0-9_]|$)", f) ||
+            re_is_match("(?:^|[^A-Za-z0-9_])LLAMA_ARG_API_KEY(?:[^A-Za-z0-9_]|$)", f)
+    } else if idx == 2 {
+        re_is_match("(?:^|\\s)--api-key(?:\\s|=|$)", f) ||
+            re_is_match("(?:^|[^A-Za-z0-9_])API_KEY(?:[^A-Za-z0-9_]|$)", f)
+    } else if idx == 3 {
+        false
+    } else {
+        re_is_match("(?:^|\\s)--http-restricted-api(?:\\s|=|$)", f) ||
+            re_is_match("(?:^|\\s)--grpc-restricted-protocol(?:\\s|=|$)", f)
+    }
+}
+
+server_name(idx: int) -> str = {
+    if idx == 0 { "vLLM" }
+    else if idx == 1 { "llama.cpp server" }
+    else if idx == 2 { "text-generation-inference" }
+    else if idx == 3 { "Ollama" }
+    else { "Triton" }
+}
+
+server_marker(idx: int) -> str = {
+    if idx == 0 { "(?i)\\bvllm\\s+serve\\b|vllm\\.entrypoints\\.openai\\.api_server|\\bvllm/vllm-openai\\b" }
+    else if idx == 1 { "(?i)\\bllama-server\\b|llama\\.cpp:server|\\bggml-org/llama\\.cpp\\b|\\bggerganov/llama\\.cpp\\b" }
+    else if idx == 2 { "(?i)\\btext-generation-launcher\\b|huggingface/text-generation-inference\\b" }
+    else if idx == 3 { "(?i)\\bollama\\s+serve\\b|\\bollama/ollama\\b" }
+    else { "(?i)\\btritonserver\\b" }
+}
+
+server_bind(idx: int) -> str = {
+    all_if := "(?:0\\.0\\.0\\.0|::|\\[::\\])(?:[\\s:/'\u{22},\\]]|$)"
+    if idx == 0 { "(?:--host(?:\\s+|=))" ++ all_if }
+    else if idx == 1 { "(?:--host(?:\\s+|=)|\\bLLAMA_ARG_HOST\\s*[=:]?\\s*(?:value:\\s*)?)" ++ all_if }
+    else if idx == 2 { "(?:--hostname(?:\\s+|=))" ++ all_if }
+    else if idx == 3 { "(?:\\bOLLAMA_HOST\\s*[=:]?\\s*(?:value:\\s*)?(?:https?://)?)" ++ all_if }
+    else { "(?:--(?:http|grpc)-address(?:\\s+|=))" ++ all_if }
+}
+
+server_keys_label(idx: int) -> str = {
+    if idx == 0 { "--api-key or VLLM_API_KEY" }
+    else if idx == 1 { "--api-key or --api-key-file or LLAMA_API_KEY or LLAMA_ARG_API_KEY" }
+    else if idx == 2 { "--api-key or API_KEY" }
+    else if idx == 3 { "" }
+    else { "--http-restricted-api or --grpc-restricted-protocol" }
+}
+
+exposed_first_hit(path: str, text: str) -> GpuHit = {
+    k := gpu_kind(path)
+    best_line mut:= 0
+    best_msg mut:= ""
+    if k != "" && k != "other" {
+        bind_val_pat := "0\\.0\\.0\\.0|(?:^|[\\s\u{22}'=\\[])::(?:[\\s\u{22}'\\]:]|$)"
+        for unit in split_units(text, k) {
+            f := flat_unit(unit)
+            matched_unit mut:= false
+            si mut:= 0
+            while si < 5 && !matched_unit {
+                mpat := server_marker(si)
+                if re_is_match(mpat, f) && !server_has_key(f, si) {
+                    sname := server_name(si)
+                    keys := server_keys_label(si)
+                    if re_is_match(server_bind(si), f) {
+                        l1 := first_matching_line(unit, bind_val_pat)
+                        l2 := if l1 > 0 { l1 } else { first_matching_line(unit, mpat) }
+                        line := if l2 > 0 { l2 } else if len(unit) > 0 { unit[0].nl_num } else { 1 }
+                        fix := if keys == "" {
+                            sname ++ " has no built-in API key, so bind it to 127.0.0.1 or put it behind an authenticating proxy"
+                        } else {
+                            "set " ++ keys
+                        }
+                        msg := sname ++ " listens on all interfaces with no API key; " ++ fix
+                        if best_line == 0 || line < best_line {
+                            best_line = line
+                            best_msg = msg
+                        }
+                        matched_unit = true
+                    } else if k == "compose" {
+                        pline := public_port(unit)
+                        if pline > 0 {
+                            fix := if keys == "" {
+                                sname ++ " has no built-in API key, so publish it on 127.0.0.1 or put it behind an authenticating proxy"
+                            } else {
+                                "set " ++ keys ++ " or publish it on 127.0.0.1"
+                            }
+                            msg := sname ++ " port is published on all host interfaces with no API key; " ++ fix
+                            if best_line == 0 || pline < best_line {
+                                best_line = pline
+                                best_msg = msg
+                            }
+                            matched_unit = true
+                        }
+                    }
+                }
+                si = si + 1
+            }
+        }
+    }
+    make_hit(best_line, best_msg)
+}
+
+-- --- AIS505: GPU image dynamic loader hijack ---
+
+logical_lines(text: str) -> vec<NumLine> = {
+    out := empty_num_lines()
+    ls := lines(text)
+    n := len(ls)
+    has_cur mut:= false
+    cur_line mut:= 0
+    cur_text mut:= ""
+    i mut:= 0
+    while i < n {
+        line := trim_end_ws(ls[i])
+        if !has_cur && is_comment(line) {
+            i = i + 1
+        } else {
+            cont := ends_with(line, "\\")
+            body := if cont {
+                lcs := chars(line)
+                char_slice(lcs, 0, len(lcs) - 1)
+            } else {
+                line
+            }
+            if has_cur {
+                cur_text = cur_text ++ " " ++ trim_start_ws(body)
+            } else {
+                has_cur = true
+                cur_line = i + 1
+                cur_text = body
+            }
+            if !cont {
+                push(out, make_nl(cur_line, cur_text))
+                has_cur = false
+                cur_line = 0
+                cur_text = ""
+            }
+            i = i + 1
+        }
+    }
+    if has_cur {
+        push(out, make_nl(cur_line, cur_text))
+    }
+    out
+}
+
+is_word_char(c: char) -> bool = {
+    k := char_code_of(c)
+    (k >= 97 && k <= 122) || (k >= 65 && k <= 90) || (k >= 48 && k <= 57) || c == '_'
+}
+
+-- Extract value right after \bLD_LIBRARY_PATH(?:\s*=\s*|\s+)("[^"]*"|'[^']*'|\S+)
+extract_ldlp_value(line: str) -> str = {
+    cs := chars(line)
+    n := len(cs)
+    pos mut:= char_find_from(line, "LD_LIBRARY_PATH", 0)
+    found mut:= ""
+    while pos >= 0 && found == "" {
+        prev_ok := pos == 0 || !is_word_char(cs[pos - 1])
+        after := pos + 15
+        if prev_ok && after < n && !is_word_char(cs[after]) {
+            j mut:= after
+            while j < n && (cs[j] == ' ' || cs[j] == '\t') {
+                j = j + 1
+            }
+            saw_sep mut:= j > after
+            if j < n && cs[j] == '=' {
+                saw_sep = true
+                j = j + 1
+                while j < n && (cs[j] == ' ' || cs[j] == '\t') {
+                    j = j + 1
+                }
+            }
+            if saw_sep && j < n {
+                q := cs[j]
+                if q == '\u{22}' || q == '\'' {
+                    k mut:= j + 1
+                    while k < n && cs[k] != q {
+                        k = k + 1
+                    }
+                    if k < n {
+                        found = char_slice(cs, j, k + 1)
+                    }
+                } else {
+                    k mut:= j
+                    while k < n && cs[k] != ' ' && cs[k] != '\t' && cs[k] != '\r' && cs[k] != '\n' {
+                        k = k + 1
+                    }
+                    if k > j {
+                        found = char_slice(cs, j, k)
+                    }
+                }
+            }
+        }
+        pos = char_find_from(line, "LD_LIBRARY_PATH", after)
+    }
+    found
+}
+
+trim_quotes(s: str) -> str = {
+    cs := chars(s)
+    a mut:= 0
+    b mut:= len(cs)
+    while a < b && (cs[a] == '\u{22}' || cs[a] == '\'') {
+        a = a + 1
+    }
+    while b > a && (cs[b - 1] == '\u{22}' || cs[b - 1] == '\'') {
+        b = b - 1
+    }
+    char_slice(cs, a, b)
+}
+
+trim_end_slashes(s: str) -> str = {
+    cs := chars(s)
+    b mut:= len(cs)
+    while b > 0 && cs[b - 1] == '/' {
+        b = b - 1
+    }
+    char_slice(cs, 0, b)
+}
+
+bad_lib_entry(val: str) -> str = {
+    v := trim_quotes(val)
+    parts := split(v, ":")
+    why mut:= ""
+    i mut:= 0
+    n := len(parts)
+    while i < n && why == "" {
+        p := trim(parts[i])
+        if p == "" {
+            why = "an empty entry (the current directory)"
+        } else if !starts_with(p, "$") {
+            if !starts_with(p, "/") {
+                why = "the relative entry '" ++ p ++ "'"
+            } else {
+                lp := trim_end_slashes(p)
+                if lp == "/tmp" || starts_with(lp, "/tmp/") ||
+                    lp == "/var/tmp" || starts_with(lp, "/var/tmp/") ||
+                    lp == "/dev/shm" || starts_with(lp, "/dev/shm/") {
+                    why = "the world-writable entry '" ++ p ++ "'"
+                }
+            }
+        }
+        i = i + 1
+    }
+    why
+}
+
+loader_first_hit(path: str, text: str) -> GpuHit = {
+    gpu_pat := "(?im)^\\s*FROM\\s+(?:--\\S+\\s+)*\\S*(?:nvidia/|nvcr\\.io/|cuda|-gpu\\b|rocm/)|^\\s*ENV\\s+.*\\b(?:NVIDIA_VISIBLE_DEVICES|NVIDIA_DRIVER_CAPABILITIES)\\b"
+    if gpu_kind(path) != "docker" || !re_is_match(gpu_pat, text) {
+        make_hit(0, "")
+    } else {
+        hit_line mut:= 0
+        hit_msg mut:= ""
+        ll := logical_lines(text)
+        i mut:= 0
+        n := len(ll)
+        while i < n && hit_line == 0 {
+            nl := ll[i]
+            l := nl.nl_text
+            if re_is_match("(?i)^\\s*ENV\\s+", l) {
+                if !re_is_match("(?i)^\\s*ENV\\s+LD_PRELOAD(?:\\s|=)", l) && re_is_match("\\sLD_PRELOAD\\s*=", l) {
+                    hit_line = nl.nl_num
+                    hit_msg = "GPU image sets LD_PRELOAD inside a multi-variable ENV; the NVIDIA runtime hooks honour it (CVE-2025-23266 class)"
+                } else {
+                    ldval := extract_ldlp_value(l)
+                    if ldval != "" {
+                        why := bad_lib_entry(ldval)
+                        if why != "" {
+                            hit_line = nl.nl_num
+                            hit_msg = "GPU image LD_LIBRARY_PATH has " ++ why ++ ", so a library planted there loads first"
+                        }
+                    }
+                }
+            }
+            if hit_line == 0 && re_is_match("(?i)^\\s*RUN\\b.*(?:>>?\\s*/etc/ld\\.so\\.preload\\b|\\btee\\s+(?:-a\\s+)?/etc/ld\\.so\\.preload\\b|\\b(?:cp|mv|install|ln)\\s+(?:-\\S+\\s+)*\\S+\\s+/etc/ld\\.so\\.preload\\b)|^\\s*(?:COPY|ADD)\\b.*\\s/etc/ld\\.so\\.preload\\s*$|^\\s*(?:COPY|ADD)\\b.*\\bld\\.so\\.preload\\s+/etc/?\\s*$", l) {
+                hit_line = nl.nl_num
+                hit_msg = "GPU image writes /etc/ld.so.preload, which loads a library into every process in the container"
+            }
+            i = i + 1
+        }
+        make_hit(hit_line, hit_msg)
+    }
+}
+
+-- --- AIS506: vulnerable NVIDIA Container Toolkit ---
+
+is_digit_ch(c: char) -> bool = {
+    k := char_code_of(c)
+    k >= 48 && k <= 57
+}
+
+parse_uint(cs: vec<char>, start: int, end: int) -> int = {
+    acc mut:= 0
+    i mut:= start
+    while i < end {
+        acc = acc * 10 + (char_code_of(cs[i]) - 48)
+        i = i + 1
+    }
+    acc
+}
+
+-- Parse v?(\d+)\.(\d+)\.(\d+) starting at pos; returns "maj.min.pat" or "".
+parse_semver_at(cs: vec<char>, pos_in: int) -> str = {
+    n := len(cs)
+    i mut:= pos_in
+    if i < n && (cs[i] == 'v' || cs[i] == 'V') {
+        i = i + 1
+    }
+    a0 := i
+    while i < n && is_digit_ch(cs[i]) { i = i + 1 }
+    a1 := i
+    if a1 == a0 || i >= n || cs[i] != '.' {
+        ""
+    } else {
+        i = i + 1
+        b0 := i
+        while i < n && is_digit_ch(cs[i]) { i = i + 1 }
+        b1 := i
+        if b1 == b0 || i >= n || cs[i] != '.' {
+            ""
+        } else {
+            i = i + 1
+            c0 := i
+            while i < n && is_digit_ch(cs[i]) { i = i + 1 }
+            c1 := i
+            if c1 == c0 {
+                ""
+            } else {
+                maj := parse_uint(cs, a0, a1)
+                min := parse_uint(cs, b0, b1)
+                pat := parse_uint(cs, c0, c1)
+                "{maj}.{min}.{pat}"
+            }
+        }
+    }
+}
+
+find_toolkit_pin_ver(line: str) -> str = {
+    pin_re := "(?i)(?:\\b(?:nvidia-container-toolkit(?:-base)?|libnvidia-container1|libnvidia-container-tools)\\s*(?:=|-)\\s*|\\bnvidia[_-]container[_-]toolkit[_-]version\\s*[=:]\\s*[\u{22}']?|\\bnvcr\\.io/nvidia/k8s/container-toolkit:)v?\\d+\\.\\d+\\.\\d+"
+    if !re_is_match(pin_re, line) {
+        ""
+    } else {
+        -- Find the version token after the matched marker.
+        ll := to_lower(line)
+        cs := chars(line)
+        n := len(cs)
+        markers := [
+            "nvidia-container-toolkit-base",
+            "nvidia-container-toolkit",
+            "libnvidia-container1",
+            "libnvidia-container-tools",
+            "nvidia_container_toolkit_version",
+            "nvidia-container-toolkit-version",
+            "nvcr.io/nvidia/k8s/container-toolkit:"
+        ]
+        found mut:= ""
+        mi mut:= 0
+        while mi < len(markers) && found == "" {
+            mk := markers[mi]
+            mks := chars(mk)
+            mlen := len(mks)
+            p mut:= char_find_from(ll, mk, 0)
+            while p >= 0 && found == "" {
+                j mut:= p + mlen
+                while j < n && (cs[j] == ' ' || cs[j] == '\t') { j = j + 1 }
+                if j < n && (cs[j] == '=' || cs[j] == '-' || cs[j] == ':') {
+                    j = j + 1
+                    while j < n && (cs[j] == ' ' || cs[j] == '\t') { j = j + 1 }
+                }
+                if j < n && (cs[j] == '\u{22}' || cs[j] == '\'') {
+                    j = j + 1
+                }
+                sv := parse_semver_at(cs, j)
+                if sv != "" {
+                    found = sv
+                }
+                p = char_find_from(ll, mk, p + mlen)
+            }
+            mi = mi + 1
+        }
+        found
+    }
+}
+
+find_version_key_ver(line: str) -> str = {
+    if !re_is_match("^\\s*version\\s*:\\s*[\u{22}']?v?\\d+\\.\\d+\\.\\d+", line) {
+        ""
+    } else {
+        colon := char_find_from(line, ":", 0)
+        cs := chars(line)
+        n := len(cs)
+        j mut:= colon + 1
+        while j < n && (cs[j] == ' ' || cs[j] == '\t') { j = j + 1 }
+        if j < n && (cs[j] == '\u{22}' || cs[j] == '\'') { j = j + 1 }
+        parse_semver_at(cs, j)
+    }
+}
+
+toolkit_cves_msg(sv: str) -> str = {
+    parts := split(sv, ".")
+    if len(parts) != 3 {
+        ""
+    } else {
+        c0 := chars(parts[0])
+        c1 := chars(parts[1])
+        c2 := chars(parts[2])
+        maj := parse_uint(c0, 0, len(c0))
+        min := parse_uint(c1, 0, len(c1))
+        pat := parse_uint(c2, 0, len(c2))
+        if maj != 1 {
+            ""
+        } else {
+            cves := empty_strs()
+            if min < 17 || (min == 17 && pat < 8) {
+                push(cves, "CVE-2025-23266")
+            }
+            if min < 17 || (min == 17 && pat < 4) {
+                push(cves, "CVE-2025-23359")
+            }
+            if min < 16 || (min == 16 && pat < 2) {
+                push(cves, "CVE-2024-0132")
+            }
+            if len(cves) == 0 {
+                ""
+            } else {
+                "NVIDIA Container Toolkit " ++ sv ++ " is affected by " ++ join(cves, ", ") ++ "; use 1.17.8 or later"
+            }
+        }
+    }
+}
+
+toolkit_first_hit(path: str, text: str) -> GpuHit = {
+    if gpu_kind(path) == "" {
+        make_hit(0, "")
+    } else {
+        ls := lines(text)
+        n := len(ls)
+        hit_line mut:= 0
+        hit_msg mut:= ""
+        i mut:= 0
+        while i < n && hit_line == 0 {
+            l := ls[i]
+            if !is_comment(l) {
+                sv mut:= find_toolkit_pin_ver(l)
+                if sv == "" {
+                    vsv := find_version_key_ver(l)
+                    if vsv != "" {
+                        ind := leading_spaces(l)
+                        p mut:= i - 1
+                        parent mut:= ""
+                        while p >= 0 && parent == "" {
+                            pl := ls[p]
+                            if trim(pl) != "" && !is_comment(pl) && leading_spaces(pl) < ind {
+                                parent = pl
+                            }
+                            p = p - 1
+                        }
+                        if parent != "" && re_is_match("^\\s*toolkit\\s*:\\s*$", parent) {
+                            sv = vsv
+                        }
+                    }
+                }
+                if sv != "" {
+                    msg := toolkit_cves_msg(sv)
+                    if msg != "" {
+                        hit_line = i + 1
+                        hit_msg = msg
+                    }
+                }
+            }
+            i = i + 1
+        }
+        make_hit(hit_line, hit_msg)
+    }
+}
+
+-- --- Surface API (same signature as former lacan_shim::infra_line / infra_detail) ---
+
+infra_first_hit(rule: str, path: str, text: str) -> GpuHit = {
+    r := to_upper(rule)
+    if r == "AIS503" {
+        exposed_first_hit(path, text)
+    } else if r == "AIS505" {
+        loader_first_hit(path, text)
+    } else if r == "AIS506" {
+        toolkit_first_hit(path, text)
+    } else {
+        make_hit(0, "")
+    }
+}
+
+pub infra_line(rule: str, path: str, text: str) -> int = {
+    h := infra_first_hit(rule, path, text)
+    h.gpu_line
+}
+
+pub infra_detail(rule: str, path: str, text: str) -> str = {
+    h := infra_first_hit(rule, path, text)
+    h.gpu_msg
+}
+
+test "ais503 vllm 0.0.0.0 without key hits" = {
+    s := "vllm serve meta-llama/Llama-3 --host 0.0.0.0\n"
+    assert_eq(infra_line("AIS503", "run.sh", s), 1)
+    assert_eq(contains(infra_detail("AIS503", "run.sh", s), "vLLM"), true)
+}
+
+test "ais503 vllm with api-key is clean" = {
+    s := "vllm serve meta-llama/Llama-3 --host 0.0.0.0 --api-key secret\n"
+    assert_eq(infra_line("AIS503", "run.sh", s), 0)
+}
+
+test "ais505 gpu image multi-var env LD_PRELOAD hits" = {
+    df := "FROM nvidia/cuda:12.4.0-base\nENV FOO=1 LD_PRELOAD=/tmp/x.so\n"
+    assert_eq(infra_line("AIS505", "Dockerfile", df), 2)
+}
+
+test "ais505 gpu image relative LD_LIBRARY_PATH hits" = {
+    df := "FROM nvidia/cuda:12.4.0-base\nENV LD_LIBRARY_PATH=.:/usr/lib\n"
+    assert_eq(infra_line("AIS505", "Dockerfile", df), 2)
+}
+
+test "ais506 vulnerable toolkit pin hits" = {
+    sh := "apt-get install -y nvidia-container-toolkit=1.17.3-1\n"
+    assert_eq(infra_line("AIS506", "setup.sh", sh), 1)
+    assert_eq(contains(infra_detail("AIS506", "setup.sh", sh), "CVE-2025-23266"), true)
+}
+
+test "ais506 patched toolkit 1.17.8 is clean" = {
+    sh := "apt-get install -y nvidia-container-toolkit=1.17.8-1\n"
+    assert_eq(infra_line("AIS506", "setup.sh", sh), 0)
+}

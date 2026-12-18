@@ -2,7 +2,8 @@
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
 use detect.mcp { ais006_config_findings }
-use lacan_shim { agent_permission_line, agent_permission_entry, re_find_line, pipe_line_regex_def, npm_lifecycle_hook_line, line_is_pipe_shell_risk }
+use lacan_shim { agent_permission_line, agent_permission_entry, re_find_line }
+use detect.pipe_npm { pipe_line_regex_def, npm_lifecycle_hook_line, line_is_pipe_shell_risk }
 use text { re_is_match, 
     gha_step_item_line, mcp_remote_url_allowed, path_basename, path_extension, read_text,
     pipe_line_trusted, pipe_line_doc_installer }
@@ -180,7 +181,7 @@ is_git_lfs_hook(base: str, text: str) = {
 }
 
 pub ais001(path: str, text: str) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     if has_skip(text, "AIS001") {
         out
     } else {
@@ -249,7 +250,7 @@ ais009_cron_path(path: str) = {
 }
 
 pub ais009(path: str, text: str) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     if has_skip(text, "AIS009") {
         out
     } else {
@@ -346,7 +347,7 @@ pub ais006(path: str, text: str) -> vec<Finding> = {
 }
 
 pub ais004(path, text) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     if has_skip(text, "AIS004") {
         out
     } else {
@@ -480,7 +481,7 @@ ais008_skip_asset(path: str) = {
 }
 
 pub ais008(path, text) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     if has_skip(text, "AIS008") || ais008_skip_asset(path) {
         out
     } else {
@@ -545,7 +546,7 @@ pub ais008(path, text) -> vec<Finding> = {
 }
 
 pub ais401(path: str, text: str) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     if has_skip(text, "AIS401") {
         out
     } else {
@@ -581,7 +582,7 @@ pub ais401(path: str, text: str) -> vec<Finding> = {
 
 -- v9.1 experimental: agent permission allow-lists that grant code execution (#137).
 pub ais007(path, text) -> vec<Finding> = {
-    out := new()
+    out := no_findings()
     if has_skip(text, "AIS007") {
         out
     } else {
