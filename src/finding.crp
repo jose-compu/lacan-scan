@@ -113,7 +113,7 @@ pub count_exit_failing(findings, fail_on) = {
 -- when the pushes sit inside nested ifs, so detectors start from this helper.
 pub no_findings() -> vec<Finding> = new()
 
-pub concat_findings(a, b) -> vec<Finding> = {
+pub concat_findings(a: vec<Finding>, b: vec<Finding>) -> vec<Finding> = {
     out := new()
     i mut:= 0
     while i < len(a) {
@@ -130,7 +130,7 @@ pub concat_findings(a, b) -> vec<Finding> = {
     out
 }
 
-pub singleton_finding(f) -> vec<Finding> = {
+pub singleton_finding(f: Finding) -> vec<Finding> = {
     out := new()
     push(out, make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, f.message))
     out

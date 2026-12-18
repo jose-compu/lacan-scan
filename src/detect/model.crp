@@ -184,8 +184,8 @@ header_bad(code) = {
 }
 
 -- v6.1 experimental: malformed safetensors header (no tensor body).
-pub ais205(path, text) -> vec<Finding> = {
-    out := new()
+pub ais205(path: str, text: str) -> vec<Finding> = {
+    out := no_findings()
     if has_skip(text, "AIS205") {
         out
     } else {

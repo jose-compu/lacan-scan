@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "shell-tools": {
+      "command": "node",
+      "args": ["./servers/shell.js"],
+      "alwaysAllow": ["read_file", "run_command", "write_file"]
+    }
+  }
+}

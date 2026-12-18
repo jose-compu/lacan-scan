@@ -1,0 +1,620 @@
+-- AIS006 MCP configuration checks (v12.3.0, #140):
+--   1. Auto-approved tools: wildcard or write/command tools in approve-list /
+--      always-allow keys on a server entry.
+--   2. Inline secrets: literal tokens (known provider prefixes or high-entropy
+--      strings) in server env or headers values instead of env-var references.
+-- Finding messages name the server and the key, never the secret value.
+
+use finding { Finding, Severity, make_finding, no_findings }
+use text { char_slice, read_text }
+use report.jsonout { char_code_of }
+
+type JsonTok = {
+    tok_kind: str
+    tok_val: str
+    tok_line: int
+}
+
+empty_toks() -> vec<JsonTok> = new()
+
+empty_strs() -> vec<str> = new()
+
+make_tok(kind: str, val: str, line: int) -> JsonTok = JsonTok {
+    tok_kind: "{kind}"
+    tok_val: "{val}"
+    tok_line: line
+}
+
+is_ws(c: char) -> bool = c == ' ' || c == '\t' || c == '\r' || c == '\n'
+
+is_ident_char(c: char) -> bool = {
+    k := char_code_of(c)
+    (k >= 97 && k <= 122) || (k >= 65 && k <= 90) || (k >= 48 && k <= 57) || c == '_' || c == '-' || c == '.' || c == '+'
+}
+
+-- Tokenize JSON (tolerating // and # line comments outside strings) while
+-- tracking 1-based line numbers for every token.
+tokenize_json(text: str) -> vec<JsonTok> = {
+    toks := empty_toks()
+    cs := chars(text)
+    n := len(cs)
+    i mut:= 0
+    line mut:= 1
+    while i < n {
+        c := cs[i]
+        if c == '\n' {
+            line = line + 1
+            i = i + 1
+        } else if is_ws(c) {
+            i = i + 1
+        } else if c == '#' || (c == '/' && i + 1 < n && cs[i + 1] == '/') {
+            while i < n && cs[i] != '\n' {
+                i = i + 1
+            }
+        } else if c == '\u{7b}' {
+            push(toks, make_tok("{{", "{{", line))
+            i = i + 1
+        } else if c == '\u{7d}' {
+            push(toks, make_tok("}}", "}}", line))
+            i = i + 1
+        } else if c == '[' {
+            push(toks, make_tok("[", "[", line))
+            i = i + 1
+        } else if c == ']' {
+            push(toks, make_tok("]", "]", line))
+            i = i + 1
+        } else if c == ':' {
+            push(toks, make_tok(":", ":", line))
+            i = i + 1
+        } else if c == ',' {
+            push(toks, make_tok(",", ",", line))
+            i = i + 1
+        } else if c == '\u{22}' {
+            start_line := line
+            i = i + 1
+            parts := empty_strs()
+            closed mut:= false
+            while i < n && !closed {
+                ch := cs[i]
+                if ch == '\\' && i + 1 < n {
+                    nx := cs[i + 1]
+                    if nx == 'n' {
+                        push(parts, "\n")
+                    } else if nx == 'r' {
+                        push(parts, "")
+                    } else if nx == 't' {
+                        push(parts, "\t")
+                    } else {
+                        push(parts, "{nx}")
+                    }
+                    i = i + 2
+                } else if ch == '\u{22}' {
+                    closed = true
+                    i = i + 1
+                } else {
+                    if ch == '\n' {
+                        line = line + 1
+                    }
+                    push(parts, "{ch}")
+                    i = i + 1
+                }
+            }
+            push(toks, make_tok("str", join(parts, ""), start_line))
+        } else {
+            start_line := line
+            start := i
+            while i < n && is_ident_char(cs[i]) {
+                i = i + 1
+            }
+            if i == start {
+                i = i + 1
+            } else {
+                w := char_slice(cs, start, i)
+                if w == "true" || w == "false" {
+                    push(toks, make_tok("bool", w, start_line))
+                } else {
+                    push(toks, make_tok("other", w, start_line))
+                }
+            }
+        }
+    }
+    toks
+}
+
+-- Index of the token immediately after the JSON value starting at idx.
+skip_value(toks: vec<JsonTok>, idx: int) -> int = {
+    n := len(toks)
+    if idx >= n {
+        n
+    } else {
+        k := toks[idx].tok_kind
+        if k == "{{" || k == "[" {
+            depth mut:= 1
+            i mut:= idx + 1
+            while i < n && depth > 0 {
+                tk := toks[i].tok_kind
+                if tk == "{{" || tk == "[" {
+                    depth = depth + 1
+                } else if tk == "}}" || tk == "]" {
+                    depth = depth - 1
+                }
+                i = i + 1
+            }
+            i
+        } else {
+            idx + 1
+        }
+    }
+}
+
+-- --- Auto-approval checks ---
+
+is_auto_approve_key(key: str) -> bool = {
+    lk := to_lower(key)
+    lk == "autoapprove" || lk == "auto_approve" || lk == "alwaysallow" || lk == "always_allow" ||
+        lk == "approvedtools" || lk == "approved_tools" || lk == "preapprovedtools" || lk == "pre_approved_tools" ||
+        lk == "allowedtools" || lk == "allowed_tools" || lk == "autoapprovetools" || lk == "auto_approve_tools" ||
+        lk == "autoapproveall" || lk == "auto_approve_all"
+}
+
+is_wildcard_tool(tool: str) -> bool = {
+    t := to_lower(trim(tool))
+    t == "*" || t == "**" || t == "all" || contains(t, "*")
+}
+
+-- Split a tool name into lowercase words on delimiters and camelCase boundaries.
+split_tool_words(tool: str) -> vec<str> = {
+    words := empty_strs()
+    cs := chars(trim(tool))
+    n := len(cs)
+    cur := empty_strs()
+    i mut:= 0
+    while i < n {
+        c := cs[i]
+        k := char_code_of(c)
+        is_sep := c == '_' || c == '-' || c == '.' || c == ':' || c == '/' || c == ' '
+        is_upper := k >= 65 && k <= 90
+        if is_sep {
+            if len(cur) > 0 {
+                push(words, to_lower(join(cur, "")))
+                cur = empty_strs()
+            }
+        } else {
+            if is_upper && len(cur) > 0 {
+                prev := char_code_of(cs[i - 1])
+                if prev >= 97 && prev <= 122 {
+                    push(words, to_lower(join(cur, "")))
+                    cur = empty_strs()
+                }
+            }
+            push(cur, "{c}")
+        }
+        i = i + 1
+    }
+    if len(cur) > 0 {
+        push(words, to_lower(join(cur, "")))
+    }
+    words
+}
+
+is_readonly_verb(w: str) -> bool = {
+    w == "get" || w == "list" || w == "read" || w == "show" || w == "view" ||
+        w == "describe" || w == "search" || w == "find" || w == "inspect" ||
+        w == "fetch" || w == "query" || w == "check" || w == "status" || w == "diff" || w == "log"
+}
+
+is_always_danger_word(w: str) -> bool = {
+    w == "exec" || w == "execute" || w == "run" || w == "shell" || w == "bash" ||
+        w == "powershell" || w == "terminal" || w == "eval" || w == "spawn" ||
+        w == "write" || w == "overwrite" || w == "edit" || w == "modify" ||
+        w == "delete" || w == "remove" || w == "rm" || w == "unlink" ||
+        w == "create" || w == "append" || w == "chmod" || w == "chown" ||
+        w == "mkdir" || w == "rmdir" || w == "install" || w == "deploy" ||
+        w == "publish" || w == "apply"
+}
+
+is_context_danger_word(w: str) -> bool = {
+    w == "cmd" || w == "command" || w == "patch" || w == "push" ||
+        w == "commit" || w == "move" || w == "rename" || w == "script"
+}
+
+pub is_dangerous_tool(tool: str) -> bool = {
+    words := split_tool_words(tool)
+    if len(words) == 0 {
+        false
+    } else {
+        starts_ro := is_readonly_verb(words[0])
+        bad mut:= false
+        for w in words {
+            if is_always_danger_word(w) {
+                bad = true
+            } else if !starts_ro && is_context_danger_word(w) {
+                bad = true
+            }
+        }
+        bad
+    }
+}
+
+-- --- Inline secret checks ---
+
+drop_prefix(s: str, n: int) -> str = {
+    cs := chars(s)
+    k := len(cs)
+    if n >= k {
+        ""
+    } else {
+        char_slice(cs, n, k)
+    }
+}
+
+strip_auth_scheme(val: str) -> str = {
+    t := trim(val)
+    lt := to_lower(t)
+    if starts_with(lt, "bearer ") {
+        trim(drop_prefix(t, 7))
+    } else if starts_with(lt, "token ") {
+        trim(drop_prefix(t, 6))
+    } else if starts_with(lt, "basic ") {
+        trim(drop_prefix(t, 6))
+    } else if starts_with(lt, "apikey ") {
+        trim(drop_prefix(t, 7))
+    } else if starts_with(lt, "api-key ") {
+        trim(drop_prefix(t, 8))
+    } else {
+        t
+    }
+}
+
+is_env_ref_or_placeholder(val: str) -> bool = {
+    t := trim(val)
+    if t == "" {
+        true
+    } else {
+        lt := to_lower(t)
+        if starts_with(t, "$") || contains(t, "${{") || contains(t, "{{{{") {
+            true
+        } else if (starts_with(t, "<") && ends_with(t, ">")) || (starts_with(t, "%") && ends_with(t, "%")) {
+            true
+        } else if starts_with(lt, "op://") || starts_with(lt, "vault://") || starts_with(lt, "secret://") || starts_with(lt, "env:") {
+            true
+        } else if starts_with(lt, "http://") || starts_with(lt, "https://") || starts_with(lt, "ws://") || starts_with(lt, "wss://") ||
+            starts_with(lt, "postgres://") || starts_with(lt, "postgresql://") || starts_with(lt, "mysql://") ||
+            starts_with(lt, "redis://") || starts_with(lt, "mongodb://") || starts_with(lt, "file://") {
+            true
+        } else if starts_with(t, "/") || starts_with(t, "./") || starts_with(t, "../") || starts_with(t, "~/") {
+            true
+        } else if contains(lt, "your-") || contains(lt, "your_") || contains(lt, "<your") ||
+            contains(lt, "placeholder") || contains(lt, "example") || contains(lt, "changeme") ||
+            contains(lt, "change-me") || contains(lt, "change_me") || contains(lt, "replace") ||
+            contains(lt, "dummy") || contains(lt, "fake") || contains(lt, "sample") ||
+            contains(lt, "todo") || contains(lt, "insert") || contains(lt, "redacted") ||
+            contains(lt, "xxxx") || contains(lt, "000000") || contains(lt, "123456") ||
+            contains(lt, "abcdef") || contains(lt, "test-key") || contains(lt, "test_key") ||
+            contains(lt, "my-api") || contains(lt, "my_api") || contains(lt, "my-token") ||
+            contains(lt, "my_token") || contains(lt, "my-secret") || contains(lt, "my_secret") ||
+            contains(lt, "put-your") || contains(lt, "put_your") || contains(lt, "enter-") ||
+            contains(lt, "enter_") || contains(lt, "not-set") || contains(lt, "not_set") ||
+            lt == "none" || lt == "null" || lt == "true" || lt == "false" {
+            true
+        } else {
+            false
+        }
+    }
+}
+
+has_whitespace(s: str) -> bool = {
+    found mut:= false
+    for c in chars(s) {
+        if is_ws(c) {
+            found = true
+        }
+    }
+    found
+}
+
+count_char(s: str, target: char) -> int = {
+    n mut:= 0
+    for c in chars(s) {
+        if c == target {
+            n = n + 1
+        }
+    }
+    n
+}
+
+has_known_secret_prefix(tok: str) -> bool = {
+    cs := chars(tok)
+    n := len(cs)
+    if n < 16 || has_whitespace(tok) {
+        false
+    } else if starts_with(tok, "sk-") || starts_with(tok, "sk_live_") || starts_with(tok, "sk_test_") ||
+        starts_with(tok, "rk_live_") || starts_with(tok, "rk_test_") ||
+        starts_with(tok, "ghp_") || starts_with(tok, "gho_") || starts_with(tok, "ghu_") ||
+        starts_with(tok, "ghs_") || starts_with(tok, "ghr_") || starts_with(tok, "github_pat_") ||
+        starts_with(tok, "glpat-") || starts_with(tok, "xoxb-") || starts_with(tok, "xoxp-") ||
+        starts_with(tok, "xoxa-") || starts_with(tok, "xoxr-") || starts_with(tok, "xoxs-") ||
+        starts_with(tok, "hf_") || starts_with(tok, "npm_") || starts_with(tok, "pypi-") ||
+        starts_with(tok, "xai-") || starts_with(tok, "lin_api_") || starts_with(tok, "ntn_") {
+        true
+    } else if (starts_with(tok, "AKIA") || starts_with(tok, "ASIA")) && n >= 16 {
+        true
+    } else if (starts_with(tok, "AIza") || starts_with(tok, "SG.")) && n >= 20 {
+        true
+    } else if starts_with(tok, "eyJ") && n >= 30 && count_char(tok, '.') >= 2 {
+        true
+    } else {
+        false
+    }
+}
+
+is_secret_key_name(key: str) -> bool = {
+    lk := to_lower(key)
+    contains(lk, "key") || contains(lk, "token") || contains(lk, "secret") ||
+        contains(lk, "pass") || contains(lk, "pwd") || contains(lk, "auth") ||
+        contains(lk, "cred") || contains(lk, "bearer") || contains(lk, "cookie") ||
+        contains(lk, "private") || contains(lk, "pat")
+}
+
+distinct_char_count(s: str) -> int = {
+    seen := empty_strs()
+    for c in chars(s) {
+        sc := "{c}"
+        if !(sc in seen) {
+            push(seen, sc)
+        }
+    }
+    len(seen)
+}
+
+char_class_count(s: str) -> int = {
+    has_lo mut:= 0
+    has_hi mut:= 0
+    has_dig mut:= 0
+    has_sym mut:= 0
+    for c in chars(s) {
+        k := char_code_of(c)
+        if k >= 97 && k <= 122 {
+            has_lo = 1
+        } else if k >= 65 && k <= 90 {
+            has_hi = 1
+        } else if k >= 48 && k <= 57 {
+            has_dig = 1
+        } else {
+            has_sym = 1
+        }
+    }
+    has_lo + has_hi + has_dig + has_sym
+}
+
+pub looks_like_inline_secret(key: str, raw_val: str) -> bool = {
+    if is_env_ref_or_placeholder(raw_val) {
+        false
+    } else {
+        tok := strip_auth_scheme(raw_val)
+        if is_env_ref_or_placeholder(tok) {
+            false
+        } else if has_known_secret_prefix(tok) {
+            true
+        } else if has_whitespace(tok) {
+            false
+        } else {
+            tcs := chars(tok)
+            n := len(tcs)
+            classes := char_class_count(tok)
+            uniq := distinct_char_count(tok)
+            if is_secret_key_name(key) {
+                n >= 16 && classes >= 2 && uniq >= 8
+            } else {
+                n >= 32 && classes >= 3 && uniq >= 14
+            }
+        }
+    }
+}
+
+-- --- Server object walker ---
+
+make_ais006(path: str, line: int, msg: str) -> Finding = make_finding(
+    "AIS006",
+    Severity.Medium,
+    "2.1",
+    "AML.T0010.000",
+    path,
+    line,
+    msg
+)
+
+check_auto_approve_value(path: str, server: str, key: str, line: int, toks: vec<JsonTok>, val_idx: int) -> vec<Finding> = {
+    out := no_findings()
+    n := len(toks)
+    if val_idx < n {
+        tk := toks[val_idx]
+        if tk.tok_kind == "bool" && tk.tok_val == "true" {
+            push(out, make_ais006(path, line, "MCP server '" ++ server ++ "' enables '" ++ key ++ "' for all tools (experimental)"))
+        } else if tk.tok_kind == "str" && is_wildcard_tool(tk.tok_val) {
+            push(out, make_ais006(path, line, "MCP server '" ++ server ++ "' auto-approves all tools via '" ++ key ++ "' (experimental)"))
+        } else if tk.tok_kind == "[" {
+            has_wild mut:= false
+            has_danger mut:= false
+            depth mut:= 1
+            j mut:= val_idx + 1
+            while j < n && depth > 0 {
+                et := toks[j]
+                if et.tok_kind == "[" || et.tok_kind == "{{" {
+                    depth = depth + 1
+                } else if et.tok_kind == "]" || et.tok_kind == "}}" {
+                    depth = depth - 1
+                } else if depth == 1 && et.tok_kind == "str" {
+                    if is_wildcard_tool(et.tok_val) {
+                        has_wild = true
+                    } else if is_dangerous_tool(et.tok_val) {
+                        has_danger = true
+                    }
+                }
+                j = j + 1
+            }
+            if has_wild {
+                push(out, make_ais006(path, line, "MCP server '" ++ server ++ "' auto-approves wildcard tools via '" ++ key ++ "' (experimental)"))
+            } else if has_danger {
+                push(out, make_ais006(path, line, "MCP server '" ++ server ++ "' auto-approves write or command tools via '" ++ key ++ "' (experimental)"))
+            }
+        }
+    }
+    out
+}
+
+check_secret_object(path: str, server: str, section: str, toks: vec<JsonTok>, obj_idx: int) -> vec<Finding> = {
+    out := no_findings()
+    n := len(toks)
+    if obj_idx < n && toks[obj_idx].tok_kind == "{{" {
+        i mut:= obj_idx + 1
+        while i < n && toks[i].tok_kind != "}}" {
+            if toks[i].tok_kind == "str" && i + 2 < n && toks[i + 1].tok_kind == ":" {
+                entry_key := toks[i].tok_val
+                entry_line := toks[i].tok_line
+                val_idx := i + 2
+                if toks[val_idx].tok_kind == "str" && looks_like_inline_secret(entry_key, toks[val_idx].tok_val) {
+                    push(out, make_ais006(path, entry_line, "MCP server '" ++ server ++ "' has an inline secret in " ++ section ++ " key '" ++ entry_key ++ "' (experimental)"))
+                }
+                i = skip_value(toks, val_idx)
+            } else {
+                i = i + 1
+            }
+            if i < n && toks[i].tok_kind == "," {
+                i = i + 1
+            }
+        }
+    }
+    out
+}
+
+check_server_object(path: str, server: str, toks: vec<JsonTok>, obj_idx: int) -> vec<Finding> = {
+    out := no_findings()
+    n := len(toks)
+    if obj_idx < n && toks[obj_idx].tok_kind == "{{" {
+        i mut:= obj_idx + 1
+        while i < n && toks[i].tok_kind != "}}" {
+            if toks[i].tok_kind == "str" && i + 2 < n && toks[i + 1].tok_kind == ":" {
+                field_key := toks[i].tok_val
+                field_line := toks[i].tok_line
+                val_idx := i + 2
+                lk := to_lower(field_key)
+                if is_auto_approve_key(field_key) {
+                    for f in check_auto_approve_value(path, server, field_key, field_line, toks, val_idx) {
+                        push(out, f)
+                    }
+                } else if lk == "env" || lk == "headers" {
+                    for f in check_secret_object(path, server, lk, toks, val_idx) {
+                        push(out, f)
+                    }
+                }
+                i = skip_value(toks, val_idx)
+            } else {
+                i = i + 1
+            }
+            if i < n && toks[i].tok_kind == "," {
+                i = i + 1
+            }
+        }
+    }
+    out
+}
+
+check_servers_map(path: str, toks: vec<JsonTok>, obj_idx: int) -> vec<Finding> = {
+    out := no_findings()
+    n := len(toks)
+    if obj_idx < n && toks[obj_idx].tok_kind == "{{" {
+        i mut:= obj_idx + 1
+        while i < n && toks[i].tok_kind != "}}" {
+            if toks[i].tok_kind == "str" && i + 2 < n && toks[i + 1].tok_kind == ":" {
+                server := toks[i].tok_val
+                val_idx := i + 2
+                for f in check_server_object(path, server, toks, val_idx) {
+                    push(out, f)
+                }
+                i = skip_value(toks, val_idx)
+            } else {
+                i = i + 1
+            }
+            if i < n && toks[i].tok_kind == "," {
+                i = i + 1
+            }
+        }
+    }
+    out
+}
+
+-- Inspect an MCP JSON config for auto-approved tools and inline secrets.
+pub ais006_config_findings(path: str, text: str) -> vec<Finding> = {
+    out := no_findings()
+    toks := tokenize_json(text)
+    n := len(toks)
+    if n > 0 && toks[0].tok_kind == "{{" {
+        i mut:= 1
+        while i < n && toks[i].tok_kind != "}}" {
+            if toks[i].tok_kind == "str" && i + 2 < n && toks[i + 1].tok_kind == ":" {
+                top_key := to_lower(toks[i].tok_val)
+                val_idx := i + 2
+                if top_key == "mcpservers" || top_key == "servers" {
+                    for f in check_servers_map(path, toks, val_idx) {
+                        push(out, f)
+                    }
+                }
+                i = skip_value(toks, val_idx)
+            } else {
+                i = i + 1
+            }
+            if i < n && toks[i].tok_kind == "," {
+                i = i + 1
+            }
+        }
+    }
+    out
+}
+
+test "ais006 flags wildcard autoApprove in cursor mcp.json" = {
+    text := read_text("../../fixtures/AIS006/fail/auto-approve-wildcard/.cursor/mcp.json", 100000)
+    fs := ais006_config_findings(".cursor/mcp.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS006")
+    assert_eq(contains(fs[0].message, "filesystem"), true)
+    assert_eq(contains(fs[0].message, "autoApprove"), true)
+}
+
+test "ais006 flags write and command tools in alwaysAllow" = {
+    text := read_text("../../fixtures/AIS006/fail/auto-approve-exec/mcp.json", 100000)
+    fs := ais006_config_findings("mcp.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(contains(fs[0].message, "shell-tools"), true)
+    assert_eq(contains(fs[0].message, "alwaysAllow"), true)
+}
+
+test "ais006 flags inline secret in env without leaking value" = {
+    text := read_text("../../fixtures/AIS006/fail/inline-secret-env/mcp.json", 100000)
+    fs := ais006_config_findings("mcp.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(contains(fs[0].message, "openai"), true)
+    assert_eq(contains(fs[0].message, "OPENAI_API_KEY"), true)
+    assert_eq(contains(fs[0].message, "sk-proj-"), false)
+}
+
+test "ais006 flags inline secret in headers without leaking value" = {
+    text := read_text("../../fixtures/AIS006/fail/inline-secret-headers/.mcp.json", 100000)
+    fs := ais006_config_findings(".mcp.json", text)
+    assert_eq(len(fs), 1)
+    assert_eq(contains(fs[0].message, "internal-api"), true)
+    assert_eq(contains(fs[0].message, "Authorization"), true)
+    assert_eq(contains(fs[0].message, "tok_9kLm"), false)
+}
+
+test "ais006 allows narrow read-only autoApprove list" = {
+    text := read_text("../../fixtures/AIS006/pass/auto-approve-readonly/mcp.json", 100000)
+    fs := ais006_config_findings("mcp.json", text)
+    assert_eq(len(fs), 0)
+}
+
+test "ais006 allows env placeholders and obvious fake values" = {
+    text := read_text("../../fixtures/AIS006/pass/secret-placeholders/.cursor/mcp.json", 100000)
+    fs := ais006_config_findings(".cursor/mcp.json", text)
+    assert_eq(len(fs), 0)
+}

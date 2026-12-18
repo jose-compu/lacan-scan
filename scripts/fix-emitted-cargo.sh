@@ -170,6 +170,7 @@ for p in sorted(src.rglob("*.rs")):
     orig = s
     if p == src / "main.rs":
         s = s.replace("pub fn main() -> Result<(), CrispError> {", "pub fn main() {")
+        s = s.replace("#![allow(dead_code, unused_variables, clippy::all)]", "#![allow(dead_code, unused_variables, unused_parens, clippy::all)]")
         s = s.replace("Ok(crate::text::process_exit(0))", "crate::text::process_exit(0)")
     for f in FUNCS:
         s = unwrap_ok(s, f)

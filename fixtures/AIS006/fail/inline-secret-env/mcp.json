@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "openai": {
+      "command": "node",
+      "args": ["./servers/openai.js"],
+      "env": {
+        "OPENAI_API_KEY": "sk-proj-9kLm2nPq4rSt6vWx8yZa"
+      }
+    }
+  }
+}
