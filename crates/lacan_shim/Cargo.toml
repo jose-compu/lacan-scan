@@ -1,6 +1,6 @@
 [package]
 name = "lacan_shim"
-version = "12.3.1"
+version = "12.3.2"
 edition = "2021"
 description = "Rust helpers for Lacan Scan (walk, regex, escapes). Called from Crisp via extern rust."
 license = "Apache-2.0"
@@ -13,7 +13,6 @@ categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 regex = "1"
-walkdir = "2"
 serde_json = "1"
 minijinja = { version = "2", features = ["fuel"] }
 tree-sitter = "0.25"

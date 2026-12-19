@@ -1,6 +1,5 @@
 -- Safe walker and file class tags.
 
-use lacan_shim { discover }
 use text { path_basename, path_extension }
 
 pub type FileClass = | Source | Config | Workflow | Docker | Kubernetes | Terraform | Docs | Data | GitMeta | Other
@@ -17,7 +16,6 @@ pub default_excludes() -> vec<str> = {
     xs
 }
 
-pub list_files(root) = discover(root, default_excludes())
 
 pub classify(path: str) = {
     base := path_basename(path)

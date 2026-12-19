@@ -1,0 +1,307 @@
+-- AIS101: invisible, bidi, and Unicode tag-block characters (migrated from lacan_shim).
+
+use text { char_slice, path_extension, re_is_match }
+
+cp_str(u: int) -> str = match from_code(u) {
+    some(c) -> "{c}"
+    none -> ""
+}
+
+is_invisible_cp(u: int) = {
+    u == 8203 || u == 8204 || u == 8205 || u == 8288 || u == 65279
+        || (u >= 8234 && u <= 8238)
+        || (u >= 8294 && u <= 8297)
+        || (u >= 917504 && u <= 917631)
+}
+
+is_emoji_base_cp(u: int) = {
+    (u >= 127744 && u <= 129791) || (u >= 9728 && u <= 10175)
+}
+
+is_vs_cp(u: int) = u == 65039
+
+is_ascii_ident_cp(u: int) = {
+    (u >= 48 && u <= 57) || (u >= 65 && u <= 90) || (u >= 97 && u <= 122) || u == 95
+}
+
+is_tag_letter_cp(u: int) = u >= 917601 && u <= 917626
+
+is_tag_block_cp(u: int) = u >= 917504 && u <= 917631
+
+nearest_non_vs_left(cps: vec<int>, idx: int) -> int = {
+    i mut:= idx
+    while i > 0 {
+        i = i - 1
+        if !is_vs_cp(cps[i]) {
+            return cps[i]
+        }
+    }
+    -1
+}
+
+nearest_non_vs_right(cps: vec<int>, idx: int) -> int = {
+    i mut:= idx + 1
+    n := len(cps)
+    while i < n {
+        if !is_vs_cp(cps[i]) {
+            return cps[i]
+        }
+        i = i + 1
+    }
+    -1
+}
+
+zwj_is_emoji_joiner(cps: vec<int>, idx: int) = {
+    l := nearest_non_vs_left(cps, idx)
+    r := nearest_non_vs_right(cps, idx)
+    l >= 0 && r >= 0 && is_emoji_base_cp(l) && is_emoji_base_cp(r)
+}
+
+zwj_between_ascii_idents(cps: vec<int>, idx: int) = {
+    l := nearest_non_vs_left(cps, idx)
+    r := nearest_non_vs_right(cps, idx)
+    l >= 0 && r >= 0 && is_ascii_ident_cp(l) && is_ascii_ident_cp(r)
+}
+
+-- Mark positions belonging to complete subdivision-flag sequences:
+-- U+1F3F4 (127988), 2..=7 tag letters (U+E0061..=U+E007A), U+E007F (917631).
+compute_allowed_flag_tags(cps: vec<int>) -> vec<int> = {
+    n := len(cps)
+    allowed := new()
+    k mut:= 0
+    while k < n {
+        push(allowed, 0)
+        k = k + 1
+    }
+    i mut:= 0
+    while i < n {
+        if cps[i] != 127988 {
+            i = i + 1
+        } else {
+            start := i
+            i = i + 1
+            letters mut:= 0
+            while i < n && !is_vs_cp(cps[i]) && is_tag_letter_cp(cps[i]) {
+                letters = letters + 1
+                i = i + 1
+            }
+            if letters >= 2 && letters <= 7 && i < n && cps[i] == 917631 {
+                j mut:= start
+                while j <= i {
+                    allowed[j] = 1
+                    j = j + 1
+                }
+                i = i + 1
+            }
+        }
+    }
+    allowed
+}
+
+line_zwj_allowed(cps: vec<int>) = {
+    n := len(cps)
+    zwjs := new()
+    i mut:= 0
+    while i < n {
+        if cps[i] == 8205 {
+            push(zwjs, i)
+        }
+        i = i + 1
+    }
+    zc := len(zwjs)
+    if zc == 0 {
+        true
+    } else if zc == 1 {
+        idx := zwjs[0]
+        zwj_is_emoji_joiner(cps, idx) || !zwj_between_ascii_idents(cps, idx)
+    } else {
+        ok mut:= true
+        j mut:= 0
+        while j < zc {
+            if !zwj_is_emoji_joiner(cps, zwjs[j]) {
+                ok = false
+            }
+            j = j + 1
+        }
+        ok
+    }
+}
+
+line_is_code_comment(line: str) = {
+    t := trim(line)
+    starts_with(t, "#") || starts_with(t, "//") || starts_with(t, "*") || starts_with(t, "/*")
+}
+
+line_has_bidi_or_tag_issue(cps: vec<int>) = {
+    n := len(cps)
+    i mut:= 0
+    while i < n {
+        u := cps[i]
+        if (u >= 8234 && u <= 8238) || (u >= 8294 && u <= 8297) || (u >= 917504 && u <= 917631) {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+line_has_invisible_issue(cps: vec<int>) = {
+    n := len(cps)
+    allowed := compute_allowed_flag_tags(cps)
+    saw_zwj mut:= false
+    other mut:= false
+    i mut:= 0
+    while i < n {
+        u := cps[i]
+        if is_invisible_cp(u) {
+            if !(is_tag_block_cp(u) && allowed[i] == 1) {
+                if u == 8205 {
+                    saw_zwj = true
+                } else {
+                    other = true
+                }
+            }
+        }
+        i = i + 1
+    }
+    if other {
+        true
+    } else {
+        saw_zwj && !line_zwj_allowed(cps)
+    }
+}
+
+line_ipynb_widget_placeholder_zwsp(line: str, cps: vec<int>) = {
+    n := len(cps)
+    zwsp_count mut:= 0
+    i mut:= 0
+    while i < n {
+        u := cps[i]
+        if is_invisible_cp(u) {
+            if u == 8203 {
+                zwsp_count = zwsp_count + 1
+            } else {
+                return false
+            }
+        }
+        i = i + 1
+    }
+    if zwsp_count != 1 {
+        false
+    } else {
+        zwsp := cp_str(8203)
+        pre := "\"placeholder\"\\s*:\\s*\""
+        re_is_match("{pre}{zwsp}\"", line)
+    }
+}
+
+str_codepoints(s: str) -> vec<int> = {
+    cs := chars(s)
+    n := len(cs)
+    out := new()
+    i mut:= 0
+    while i < n {
+        push(out, code(cs[i]))
+        i = i + 1
+    }
+    out
+}
+
+strip_leading_bom(line: str) = {
+    bom := cp_str(65279)
+    if starts_with(line, bom) {
+        char_slice(chars(line), 1, char_len(line))
+    } else {
+        "{line}"
+    }
+}
+
+pub find_invisible_line_in(path: str, text: str) -> int = {
+    ipynb := to_lower(path_extension(path)) == "ipynb"
+    ls := lines(text)
+    n := len(ls)
+    i mut:= 0
+    while i < n {
+        raw := ls[i]
+        line := if i == 0 { strip_leading_bom(raw) } else { raw }
+        cps := str_codepoints(line)
+        if !(line_is_code_comment(line) && !line_has_bidi_or_tag_issue(cps)) {
+            if line_has_invisible_issue(cps) {
+                if !(ipynb && line_ipynb_widget_placeholder_zwsp(line, cps)) {
+                    return i + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    0
+}
+
+pub find_invisible_line(text: str) -> int = find_invisible_line_in("", text)
+
+cat2(a: str, b: str) -> str = "{a}{b}"
+cat3(a: str, b: str, c: str) -> str = "{a}{b}{c}"
+
+test "invisible: detects zwsp and clean text" = {
+    zwsp := cp_str(8203)
+    assert_eq(find_invisible_line(cat3("hello", zwsp, "world\n")), 1)
+    assert_eq(find_invisible_line("hello world\n"), 0)
+}
+
+test "invisible: ipynb widget placeholder allowlist" = {
+    zwsp := cp_str(8203)
+    bidi_c := cp_str(8238)
+    lb := cp_str(123)
+    rb := cp_str(125)
+    doc := cat3(cat2(lb, "\n      \"placeholder\": \""), zwsp, cat2("\",\n", cat2(rb, "\n")))
+    assert_eq(find_invisible_line_in("notebook.ipynb", doc), 0)
+    assert_eq(find_invisible_line_in("NOTEBOOK.IPYNB", doc), 0)
+    assert_eq(find_invisible_line_in("widget.py", doc), 2)
+    assert_eq(find_invisible_line_in("", doc), 2)
+    dbl := cat3("      \"placeholder\": \"", cat2(zwsp, zwsp), "\",\n")
+    assert_eq(find_invisible_line_in("a.ipynb", dbl), 1)
+    bidi := cat3("      \"placeholder\": \"", cat2(zwsp, bidi_c), "\",\n")
+    assert_eq(find_invisible_line_in("a.ipynb", bidi), 1)
+}
+
+test "invisible: zwj and emoji cases" = {
+    zwj := cp_str(8205)
+    rlo := cp_str(8238)
+    man := cp_str(128104)
+    pc := cp_str(128187)
+    wom := cp_str(128105)
+    girl := cp_str(128103)
+    assert_eq(find_invisible_line(cat3("services", zwj, ".</p>\n")), 0)
+    assert_eq(find_invisible_line(cat3("hel", zwj, "lo\n")), 1)
+    assert_eq(find_invisible_line(cat3("plain ", rlo, " text\n")), 1)
+    assert_eq(find_invisible_line(cat3(cat3("a", zwj, " b"), zwj, "c\n")), 1)
+    assert_eq(find_invisible_line(cat3(cat2(man, zwj), pc, "\n")), 0)
+    assert_eq(find_invisible_line(cat3(cat3(man, zwj, wom), zwj, cat2(girl, "\n"))), 0)
+}
+
+test "invisible: bom cases" = {
+    bom := cp_str(65279)
+    rlo := cp_str(8238)
+    assert_eq(find_invisible_line(cat2(bom, "<?xml version=\"1.0\"?>\n")), 0)
+    assert_eq(find_invisible_line(bom), 0)
+    assert_eq(find_invisible_line(cat3("a", bom, "b\n")), 1)
+    assert_eq(find_invisible_line(cat3("ok\n", bom, "no\n")), 2)
+    assert_eq(find_invisible_line(cat3(cat2(bom, "plain "), rlo, " text\n")), 1)
+    assert_eq(find_invisible_line(cat3(bom, bom, "x\n")), 1)
+}
+
+test "invisible: subdivision flag cases" = {
+    bf := cp_str(127988)
+    ct := cp_str(917631)
+    tg := cp_str(917607)
+    tb := cp_str(917602)
+    ts := cp_str(917619)
+    tc := cp_str(917603)
+    tt := cp_str(917620)
+    rlo := cp_str(8238)
+    gbsct := cat3(cat2(tg, tb), cat2(ts, tc), tt)
+    assert_eq(find_invisible_line(cat3(bf, gbsct, cat2(ct, "\n"))), 0)
+    assert_eq(find_invisible_line(cat3("ok\n", tg, "\n")), 2)
+    assert_eq(find_invisible_line(cat3("ok\n", cat2(bf, gbsct), "\n")), 2)
+    assert_eq(find_invisible_line(cat3("ok\n", cat3(bf, gbsct, ct), cat2(rlo, "\n"))), 2)
+}

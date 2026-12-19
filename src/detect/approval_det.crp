@@ -1,0 +1,281 @@
+-- AIS1001-AIS1003: agent approval and sandbox bypass (migrated from lacan_shim/approval.rs).
+
+use detect.jsonc { strip_jsonc, json_array_items, json_get, json_is_obj, json_is_arr, norm_path, in_dir, line_of_substr, new_str_vec }
+use text { path_basename, path_extension, char_find_from }
+
+settings_kind(path: str) -> str = {
+    p := to_lower(norm_path(path))
+    if in_dir(p, ".claude", "settings.json") || in_dir(p, ".claude", "settings.local.json") {
+        "claude"
+    } else if in_dir(p, ".vscode", "settings.json") {
+        "vscode"
+    } else if in_dir(p, ".gemini", "settings.json") || in_dir(p, ".qwen", "settings.json") {
+        "gemini"
+    } else if in_dir(p, ".codex", "config.toml") {
+        "codex"
+    } else {
+        ""
+    }
+}
+
+test_or_docs_path(lower: str) -> bool = {
+    p := "/{lower}"
+    contains(p, "/test/") || contains(p, "/tests/") || contains(p, "/__tests__/")
+        || contains(p, "/testdata/") || contains(p, "/example/") || contains(p, "/examples/")
+        || contains(p, "/sample/") || contains(p, "/samples/")
+        || contains(p, "/docs/") || contains(p, "/doc/")
+}
+
+launcher_file(path: str) -> bool = {
+    p := to_lower(norm_path(path))
+    if test_or_docs_path(p) {
+        return false
+    }
+    base := to_lower(path_basename(p))
+    ext := to_lower(path_extension(p))
+    ext == "sh" || ext == "bash" || ext == "zsh" || ext == "ps1" || ext == "mk"
+        || base == "makefile" || base == "justfile" || base == "dockerfile"
+        || base == "package.json" || base == "devcontainer.json" || base == ".devcontainer.json"
+        || starts_with(base, "dockerfile")
+        || (contains(p, ".github/workflows/") && (ext == "yml" || ext == "yaml"))
+        || in_dir(p, ".vscode", "tasks.json")
+        || ends_with(p, ".gitlab-ci.yml")
+}
+
+json_is_true_val(v: json) -> bool = match as_bool(v) {
+    some(b) -> b
+    none -> match as_str(v) {
+        some(s) -> to_lower(trim(s)) == "true"
+        none -> false
+    }
+}
+
+json_str_eq_ci(v: json, want: str) -> bool = match as_str(v) {
+    some(s) -> to_lower(trim(s)) == want
+    none -> false
+}
+
+judge_setting(check: str, kind: str, key: str, v: json) -> str = {
+    if check == "approval" && kind == "claude" && key == "defaultMode" && json_str_eq_ci(v, "bypasspermissions") {
+        "defaultMode=bypassPermissions skips every permission prompt"
+    } else if check == "approval" && kind == "vscode" && (key == "chat.tools.autoApprove" || key == "chat.tools.global.autoApprove") && json_is_true_val(v) {
+        "{key}=true runs every agent tool without asking"
+    } else if check == "approval" && kind == "gemini" && (key == "approvalMode" || key == "defaultApprovalMode" || key == "approval_mode") && json_str_eq_ci(v, "yolo") {
+        "{key}=yolo approves every tool call"
+    } else if check == "approval" && kind == "gemini" && key == "yolo" && json_is_true_val(v) {
+        "yolo=true approves every tool call"
+    } else if check == "sandbox" && kind == "claude" && key == "enableAllProjectMcpServers" && json_is_true_val(v) {
+        "enableAllProjectMcpServers=true starts every project MCP server without the trust prompt"
+    } else {
+        ""
+    }
+}
+
+-- Walk JSON value; returns encoded "key\nDETAIL" hits in depth-first order.
+walk_approval(check: str, kind: str, v: json) -> vec<str> = {
+    out := new_str_vec()
+    if json_is_obj(v) {
+        ks := keys(v)
+        i mut:= 0
+        while i < len(ks) {
+            k := ks[i]
+            match json_get(v, k) {
+                some(val) -> {
+                    d := judge_setting(check, kind, k, val)
+                    if d != "" {
+                        push(out, "{k}\n{d}")
+                    }
+                    sub := walk_approval(check, kind, val)
+                    j mut:= 0
+                    while j < len(sub) {
+                        push(out, sub[j])
+                        j = j + 1
+                    }
+                }
+                none -> {}
+            }
+            i = i + 1
+        }
+    } else if json_is_arr(v) {
+        items := json_array_items(to_json(v))
+        i mut:= 0
+        while i < len(items) {
+            match parse_json(items[i]) {
+                some(elem) -> {
+                    sub := walk_approval(check, kind, elem)
+                    j mut:= 0
+                    while j < len(sub) {
+                        push(out, sub[j])
+                        j = j + 1
+                    }
+                }
+                none -> {}
+            }
+            i = i + 1
+        }
+    }
+    out
+}
+
+toml_kv_re() = regex("^\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*[\"']([^\"']*)[\"']")
+
+settings_hits(check: str, kind: str, text: str) -> vec<str> = {
+    out := new_str_vec()
+    if kind == "codex" {
+        ls := lines(text)
+        i mut:= 0
+        while i < len(ls) {
+            caps := captures(toml_kv_re(), ls[i])
+            if len(caps) >= 3 {
+                k := caps[1]
+                v := to_lower(trim(caps[2]))
+                if check == "approval" && k == "approval_policy" && v == "never" {
+                    push(out, "{k}\napproval_policy=never runs commands without asking")
+                } else if check == "sandbox" && k == "sandbox_mode" && v == "danger-full-access" {
+                    push(out, "{k}\nsandbox_mode=danger-full-access turns the sandbox off")
+                }
+            }
+            i = i + 1
+        }
+    } else {
+        match parse_json(strip_jsonc(text)) {
+            some(v) -> {
+                return walk_approval(check, kind, v)
+            }
+            none -> {}
+        }
+    }
+    out
+}
+
+launch_re() = regex("(?:^|[\\s;&|(\\x60'\\x22])(?:npx\\s+(?:-y\\s+)?@anthropic-ai/claude-code|claude)\\b[^\\n]*?(--dangerously-skip-permissions|--permission-mode[ =]bypassPermissions)|(?:^|[\\s;&|(\\x60'\\x22])(?:npx\\s+(?:-y\\s+)?@openai/codex|codex)\\b[^\\n]*?(--dangerously-bypass-approvals-and-sandbox|--yolo\\b|--sandbox[ =]danger-full-access|--ask-for-approval[ =]never)|(?:^|[\\s;&|(\\x60'\\x22])(?:npx\\s+(?:-y\\s+)?@google/gemini-cli|gemini|qwen)\\s[^\\n]*?(--yolo\\b|--approval-mode[ =]yolo)|(?:^|[\\s;&|(\\x60'\\x22])copilot\\s[^\\n]*?(--allow-all-tools)")
+
+first_nonempty_cap(caps: vec<str>) -> str = {
+    i mut:= 1
+    while i < len(caps) {
+        if caps[i] != "" {
+            return caps[i]
+        }
+        i = i + 1
+    }
+    ""
+}
+
+line_of_key(text: str, key: str) -> int = {
+    quoted := "\"{key}\""
+    if char_find_from(text, quoted, 0) >= 0 {
+        return line_of_substr(text, quoted)
+    }
+    ls := lines(text)
+    i mut:= 0
+    while i < len(ls) {
+        if starts_with(trim(ls[i]), key) {
+            return i + 1
+        }
+        i = i + 1
+    }
+    1
+}
+
+first_launch_line(text: str) -> int = {
+    ls := lines(text)
+    i mut:= 0
+    while i < len(ls) {
+        t := trim(ls[i])
+        if !starts_with(t, "#") && !starts_with(t, "//") {
+            caps := captures(launch_re(), ls[i])
+            if len(caps) > 0 {
+                return i + 1
+            }
+        }
+        i = i + 1
+    }
+    0
+}
+
+first_launch_detail(text: str) -> str = {
+    ls := lines(text)
+    i mut:= 0
+    while i < len(ls) {
+        t := trim(ls[i])
+        if !starts_with(t, "#") && !starts_with(t, "//") {
+            caps := captures(launch_re(), ls[i])
+            if len(caps) > 0 {
+                flag := first_nonempty_cap(caps)
+                return "agent launched with {flag}"
+            }
+        }
+        i = i + 1
+    }
+    ""
+}
+
+pub approval_line(rule: str, path: str, text: str) -> int = {
+    r := to_upper(rule)
+    if r == "AIS1003" {
+        if launcher_file(path) {
+            return first_launch_line(text)
+        } else {
+            return 0
+        }
+    }
+    check := if r == "AIS1001" {
+        "approval"
+    } else if r == "AIS1002" {
+        "sandbox"
+    } else {
+        ""
+    }
+    if check == "" {
+        return 0
+    }
+    kind := settings_kind(path)
+    if kind == "" {
+        return 0
+    }
+    hs := settings_hits(check, kind, text)
+    if len(hs) == 0 {
+        return 0
+    }
+    parts := split(hs[0], "\n")
+    line_of_key(text, parts[0])
+}
+
+pub approval_detail(rule: str, path: str, text: str) -> str = {
+    r := to_upper(rule)
+    if r == "AIS1003" {
+        if launcher_file(path) {
+            return first_launch_detail(text)
+        } else {
+            return ""
+        }
+    }
+    check := if r == "AIS1001" {
+        "approval"
+    } else if r == "AIS1002" {
+        "sandbox"
+    } else {
+        ""
+    }
+    if check == "" {
+        return ""
+    }
+    kind := settings_kind(path)
+    if kind == "" {
+        return ""
+    }
+    hs := settings_hits(check, kind, text)
+    if len(hs) == 0 {
+        return ""
+    }
+    parts := split(hs[0], "\n")
+    if len(parts) >= 2 { parts[1] } else { "" }
+}
+
+test "approval: codex and launcher checks" = {
+    assert_eq(approval_line("AIS1001", ".codex/config.toml", "approval_policy = \"never\"\n"), 1)
+    assert_eq(approval_line("AIS1002", ".codex/config.toml", "sandbox_mode = \"danger-full-access\"\n"), 1)
+    assert_eq(approval_line("AIS1003", "scripts/run.sh", "claude --dangerously-skip-permissions\n"), 1)
+    assert_eq(approval_detail("AIS1003", "scripts/run.sh", "claude --dangerously-skip-permissions\n"), "agent launched with --dangerously-skip-permissions")
+    assert_eq(approval_line("AIS1003", "docs/run.sh", "claude --dangerously-skip-permissions\n"), 0)
+}

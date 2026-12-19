@@ -175,10 +175,9 @@ test "skip comment bash hash" = {
 }
 
 test "meets_fail_on gate" = {
-    f := make_finding("AIS008", Severity.High, "2.1", "AML.T0010.000", "x.sh", 1, "hit")
-    assert_eq(meets_fail_on(f, Severity.High), true)
-    assert_eq(meets_fail_on(f, Severity.Critical), false)
-    assert_eq(meets_fail_on(f, Severity.Low), true)
+    assert_eq(meets_fail_on(make_finding("AIS008", Severity.High, "2.1", "AML.T0010.000", "x.sh", 1, "hit"), Severity.High), true)
+    assert_eq(meets_fail_on(make_finding("AIS008", Severity.High, "2.1", "AML.T0010.000", "x.sh", 1, "hit"), Severity.Critical), false)
+    assert_eq(meets_fail_on(make_finding("AIS008", Severity.High, "2.1", "AML.T0010.000", "x.sh", 1, "hit"), Severity.Low), true)
 }
 
 test "experimental rules never fail exit gate" = {
@@ -218,8 +217,8 @@ test "experimental rules never fail exit gate" = {
     assert_eq(meets_exit_fail_on(f009, Severity.Low), false)
     f006 := make_finding("AIS006", Severity.Medium, "2.1", "AML.T0010.000", "mcp.json", 1, "exp")
     assert_eq(meets_exit_fail_on(f006, Severity.Low), false)
-    assert_eq(meets_fail_on(f, Severity.Low), true)
-    assert_eq(meets_exit_fail_on(f, Severity.Low), false)
+    assert_eq(meets_fail_on(make_finding("AIS208", Severity.Medium, "6.0", "AML.T0010.001", "d.jsonl", 1, "exp"), Severity.Low), true)
+    assert_eq(meets_exit_fail_on(make_finding("AIS208", Severity.Medium, "6.0", "AML.T0010.001", "d.jsonl", 1, "exp"), Severity.Low), false)
     assert_eq(count_exit_failing(singleton_finding(f), Severity.Low), 0)
 }
 

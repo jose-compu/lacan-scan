@@ -11,8 +11,8 @@
 <p align="center">
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-crisp%20%2B%20e2e-2E4A3F?logo=githubactions&logoColor=F6EAD7" alt="Tests: Crisp + e2e" /></a>
-  <a href="https://crisp-lang.org/"><img src="https://img.shields.io/badge/Crisp-1.15.1-C9A96A?labelColor=2E4A3F" alt="Crisp 1.15.1" /></a>
-  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-12.3.1-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 12.3.1" /></a>
+  <a href="https://crisp-lang.org/"><img src="https://img.shields.io/badge/Crisp-1.16.0-C9A96A?labelColor=2E4A3F" alt="Crisp 1.16.0" /></a>
+  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-12.3.2-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 12.3.2" /></a>
   <a href="https://crates.io/crates/lacan-scan"><img src="https://img.shields.io/crates/v/lacan-scan?label=crates.io&color=2E4A3F" alt="crates.io lacan-scan" /></a>
   <a href="https://github.com/marketplace/actions/lacan-scan"><img src="https://img.shields.io/badge/Marketplace-lacan--scan-2E4A3F?labelColor=C9A96A" alt="GitHub Marketplace" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/blob/main/action.yml"><img src="https://img.shields.io/badge/Action-lacan--scan%40v12-2088FF?logo=githubactions&logoColor=white" alt="GitHub Action @v12" /></a>
@@ -69,7 +69,7 @@ jobs:
           category: lacan
 ```
 
-The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v12` (tracks `v12.*`; earlier majors `@v1`–`@v11` remain). Pin binary `version: "12.3.1"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`). Since v12.2.0 the Action also writes a job summary and inline annotations (inputs `summary`, `annotations`, `annotation-limit`) and collapses duplicate findings (input `dedup`); see v12.2.0 below.
+The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v12` (tracks `v12.*`; earlier majors `@v1`–`@v11` remain). Pin binary `version: "12.3.2"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`). Since v12.2.0 the Action also writes a job summary and inline annotations (inputs `summary`, `annotations`, `annotation-limit`) and collapses duplicate findings (input `dedup`); see v12.2.0 below.
 
 **Marketplace listing:** [lacan-scan](https://github.com/marketplace/actions/lacan-scan) (README images use tagged assets for reliable rendering).
 
@@ -94,7 +94,7 @@ The [GitHub Release](https://github.com/jose-compu/lacan-scan/releases) binary a
 **From source**
 
 ```bash
-cargo install crisp-lang --locked   # 1.15.1+, needs Rust 1.88+
+cargo install crisp-lang --locked   # 1.16.0+, needs Rust 1.88+
 git clone https://github.com/jose-compu/lacan-scan.git
 cd lacan-scan
 ./scripts/build.sh
@@ -234,6 +234,12 @@ CLI `--skip-rules` is **merged with** config `skip-rules` (both apply). Inline c
 ## Detectors
 
 All v1 and v2 rules remain enabled by default. See prior release notes for rule tables (AIS001–AIS504).
+
+### v12.3.2
+
+Maintenance patch with no change in findings, built with Crisp 1.16.0:
+
+- **More of the scanner in Crisp (-2,217 lines of Rust).** Migrated `agent_perms.rs` (AIS007), `approval.rs` (AIS1001-AIS1003), `endpoint.rs` (AIS901-AIS903), `tool_poison.rs` (AIS801-AIS803), `discover`, `re_find_line`, and `find_invisible_line` from `crates/lacan_shim` into Crisp, dropping 13 extern functions and removing the `walkdir` crate dependency. Output is byte-for-byte identical to v12.3.1 across all corpus reports.
 
 ### v12.3.1
 
@@ -755,7 +761,7 @@ Release process for maintainers: see `~/AGENTS.md` (*Lacan Scan release playbook
 | **v9** | AIS801 and AIS802 poisoned tool-definition checks (HIGH, blocking); experimental AIS803 tool shadowing; 9.1.0 experimental AIS007 agent permission wildcards. Action `@v9` |
 | **v10** | AIS901 and AIS902 model API endpoint hijacking checks (HIGH, blocking); experimental AIS903 base URLs in auto-loaded env files. Action `@v10` |
 | **v11** | AIS1001 and AIS1002 agent approval and sandbox bypass checks (HIGH, blocking); experimental AIS1003 agent launches with safety switches off. Action `@v11` |
-| **v12** | AIS010 and AIS011 CI takeover checks (HIGH, blocking); experimental AIS013 weakened CI security checks; 12.1.0 experimental AIS012 build-time entry points, AIS002 run-script injection, AIS503 exposed inference servers, AIS505 GPU image loader hijack, AIS506 vulnerable NVIDIA Container Toolkit; 12.1.1 Crisp 1.14.0 build, more of the scanner in Crisp; 12.1.2 Crisp 1.15.0 build, config parsing and text and JUnit reports in Crisp; 12.2.0 Action job summary and annotations, SARIF rule help links, duplicate collapsing; 12.3.0 expanded AIS006 MCP auto-approve and inline secret checks, Crisp 1.15.1 build; 12.3.1 migrated pipe_risk, npm, and GPU infra detectors from Rust to Crisp. Action `@v12` |
+| **v12** | AIS010 and AIS011 CI takeover checks (HIGH, blocking); experimental AIS013 weakened CI security checks; 12.1.0 experimental AIS012 build-time entry points, AIS002 run-script injection, AIS503 exposed inference servers, AIS505 GPU image loader hijack, AIS506 vulnerable NVIDIA Container Toolkit; 12.1.1 Crisp 1.14.0 build, more of the scanner in Crisp; 12.1.2 Crisp 1.15.0 build, config parsing and text and JUnit reports in Crisp; 12.2.0 Action job summary and annotations, SARIF rule help links, duplicate collapsing; 12.3.0 expanded AIS006 MCP auto-approve and inline secret checks, Crisp 1.15.1 build; 12.3.1 migrated pipe_risk, npm, and GPU infra detectors from Rust to Crisp; 12.3.2 Crisp 1.16.0 build, migrated agent_perms, approval, endpoint, tool_poison, discover, re_find_line, and find_invisible_line from Rust to Crisp. Action `@v12` |
 | **v7** | AIS301 flow; 7.1.0 AIS002 experimental; 7.2.0 AIS104 experimental; 7.2.1 fixture patch; 7.2.2 precision baseline; 7.2.3 AIS102 patch; 7.3.0 experimental AIS003; 7.4.0 experimental AIS004; 7.5.0 experimental AIS009; 7.6.0 experimental AIS006; 7.6.1 AIS008 and AIS101 precision; 7.6.2 AIS101 UTF-8 BOM; 7.6.3 AIS008 doc installers; 7.6.4 AIS008 loopback probe; 7.6.5 AIS101 Jupyter widget placeholder; 7.6.6 AIS008 escaped regex pipe; 7.6.7 AIS008 loopback exec probe. Action `@v7` |
 
 Tag `v12.0.0` (semver) or any `v12.*.*` tag triggers `.github/workflows/release.yml`, uploads platform tarballs, publishes the GitHub Release, and moves floating tag `v12` → that commit.

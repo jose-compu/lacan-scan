@@ -1,0 +1,199 @@
+-- Shared JSONC stripping, JSON array splitting, and line helpers for settings detectors.
+
+use text { char_slice, char_find_from }
+
+pub new_str_vec() -> vec<str> = new()
+
+pub norm_path(path: str) -> str = replace(path, "\\", "/")
+
+pub in_dir(lower: str, dir: str, file: str) -> bool = {
+    lower == "{dir}/{file}" || ends_with(lower, "/{dir}/{file}")
+}
+
+is_ws_char(c: char) = {
+    u := code(c)
+    u == 32 || u == 9 || u == 10 || u == 13
+}
+
+-- Remove // and /* */ comments outside strings, then trailing commas before } or ].
+pub strip_jsonc(text: str) -> str = {
+    cs := chars(text)
+    n := len(cs)
+    parts := new()
+    i mut:= 0
+    in_str mut:= false
+    while i < n {
+        c := cs[i]
+        u := code(c)
+        if in_str {
+            push(parts, "{c}")
+            if u == 92 && i + 1 < n {
+                c2 := cs[i + 1]
+                push(parts, "{c2}")
+                i = i + 2
+            } else {
+                if u == 34 {
+                    in_str = false
+                }
+                i = i + 1
+            }
+        } else if u == 34 {
+            in_str = true
+            push(parts, "{c}")
+            i = i + 1
+        } else if u == 47 && i + 1 < n && code(cs[i + 1]) == 47 {
+            while i < n && code(cs[i]) != 10 {
+                i = i + 1
+            }
+        } else if u == 47 && i + 1 < n && code(cs[i + 1]) == 42 {
+            i = i + 2
+            while i + 1 < n && !(code(cs[i]) == 42 && code(cs[i + 1]) == 47) {
+                if code(cs[i]) == 10 {
+                    push(parts, "\n")
+                }
+                i = i + 1
+            }
+            i = i + 2
+        } else {
+            push(parts, "{c}")
+            i = i + 1
+        }
+    }
+    no_comments := join(parts, "")
+    cs2 := chars(no_comments)
+    n2 := len(cs2)
+    out := new()
+    k mut:= 0
+    in_str2 mut:= false
+    while k < n2 {
+        c := cs2[k]
+        u := code(c)
+        if in_str2 {
+            push(out, "{c}")
+            if u == 92 && k + 1 < n2 {
+                c2 := cs2[k + 1]
+                push(out, "{c2}")
+                k = k + 2
+            } else {
+                if u == 34 {
+                    in_str2 = false
+                }
+                k = k + 1
+            }
+        } else if u == 34 {
+            in_str2 = true
+            push(out, "{c}")
+            k = k + 1
+        } else if u == 44 {
+            j mut:= k + 1
+            while j < n2 && is_ws_char(cs2[j]) {
+                j = j + 1
+            }
+            if j < n2 && (code(cs2[j]) == 125 || code(cs2[j]) == 93) {
+                k = k + 1
+            } else {
+                push(out, ",")
+                k = k + 1
+            }
+        } else {
+            push(out, "{c}")
+            k = k + 1
+        }
+    }
+    join(out, "")
+}
+
+-- Split a serialized JSON array ("[...]") into its top-level item JSON strings.
+-- Avoids std.json get_index (codegen bug in Crisp 1.16.0).
+pub json_array_items(arr_json: str) -> vec<str> = {
+    out := new()
+    cs := chars(trim(arr_json))
+    n := len(cs)
+    if n < 2 || code(cs[0]) != 91 || code(cs[n - 1]) != 93 {
+        return out
+    }
+    i mut:= 1
+    limit := n - 1
+    while i < limit {
+        while i < limit && (is_ws_char(cs[i]) || code(cs[i]) == 44) {
+            i = i + 1
+        }
+        if i >= limit {
+            return out
+        }
+        start := i
+        depth mut:= 0
+        in_str mut:= false
+        done mut:= false
+        while i < limit && !done {
+            u := code(cs[i])
+            if in_str {
+                if u == 92 && i + 1 < limit {
+                    i = i + 2
+                } else {
+                    if u == 34 {
+                        in_str = false
+                    }
+                    i = i + 1
+                }
+            } else if u == 34 {
+                in_str = true
+                i = i + 1
+            } else if u == 123 || u == 91 {
+                depth = depth + 1
+                i = i + 1
+            } else if u == 125 || u == 93 {
+                depth = depth - 1
+                i = i + 1
+            } else if u == 44 && depth == 0 {
+                done = true
+            } else {
+                i = i + 1
+            }
+        }
+        item := trim(char_slice(cs, start, i))
+        if item != "" {
+            push(out, item)
+        }
+    }
+    out
+}
+
+-- 1-based line number of the first occurrence of needle in text (or 1 if absent).
+pub line_of_substr(text: str, needle: str) -> int = {
+    pos := char_find_from(text, needle, 0)
+    cs := chars(text)
+    if pos < 0 {
+        return 1
+    }
+    line mut:= 1
+    i mut:= 0
+    while i < pos {
+        if code(cs[i]) == 10 {
+            line = line + 1
+        }
+        i = i + 1
+    }
+    line
+}
+
+
+pub json_get(v: json, key: str) -> ?json = get(v, key)
+
+pub json_is_obj(v: json) -> bool = {
+    cs := chars(to_json(v))
+    len(cs) > 0 && code(cs[0]) == 123
+}
+
+pub json_is_arr(v: json) -> bool = starts_with(to_json(v), "[")
+
+test "jsonc: strip comments and trailing commas" = {
+    raw := "// top\n[1, /* mid */ 2, ]\n"
+    cleaned := strip_jsonc(raw)
+    assert_eq(contains(cleaned, "top"), false)
+    assert_eq(contains(cleaned, "mid"), false)
+    items := json_array_items(cleaned)
+    assert_eq(len(items), 2)
+    assert_eq(items[0], "1")
+    assert_eq(items[1], "2")
+}

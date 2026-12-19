@@ -1,8 +1,7 @@
 -- Coding-agent instruction-file backdoors (v8.0).
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { re_find_line }
-use text { path_basename, path_extension, read_text }
+use text { re_find_line,  path_basename, path_extension, read_text }
 
 is_instruction_path(path: str) = {
     base := path_basename(path)

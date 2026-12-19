@@ -2,9 +2,9 @@
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
 use detect.mcp { ais006_config_findings }
-use lacan_shim { agent_permission_line, agent_permission_entry, re_find_line }
+use detect.agent_perms { agent_permission_line, agent_permission_entry }
 use detect.pipe_npm { pipe_line_regex_def, npm_lifecycle_hook_line, line_is_pipe_shell_risk }
-use text { re_is_match, 
+use text { re_find_line,  re_is_match, 
     gha_step_item_line, mcp_remote_url_allowed, path_basename, path_extension, read_text,
     pipe_line_trusted, pipe_line_doc_installer }
 
@@ -57,7 +57,7 @@ ais002_line(path: str, text: str) -> int = {
         hit mut:= 0
         i mut:= 0
         while i < len(lines) && hit == 0 {
-            line := lines[i]
+            line := "{lines[i]}"
             lineno := i + 1
             if !in_jobs {
                 -- Match "jobs:" with optional trailing comment/content (Rust used trim_end + starts_with).
@@ -126,7 +126,7 @@ ais002_step_hit(step, step_start, elevated) -> int = {
 
 -- v7.1 experimental: untrusted CI input → AI step → secrets/write in one job (Crisp).
 pub ais002(path: str, text: str) -> vec<Finding> = {
-    out := no_findings()
+    out mut:= no_findings()
     if has_skip(text, "AIS002") {
         out
     } else {
@@ -181,7 +181,7 @@ is_git_lfs_hook(base: str, text: str) = {
 }
 
 pub ais001(path: str, text: str) -> vec<Finding> = {
-    out := no_findings()
+    out mut:= no_findings()
     if has_skip(text, "AIS001") {
         out
     } else {
@@ -219,7 +219,7 @@ pub ais001(path: str, text: str) -> vec<Finding> = {
 }
 
 pub ais003(path: str, text: str) -> vec<Finding> = {
-    out := no_findings()
+    out mut:= no_findings()
     if has_skip(text, "AIS003") {
         out
     } else {
@@ -250,7 +250,7 @@ ais009_cron_path(path: str) = {
 }
 
 pub ais009(path: str, text: str) -> vec<Finding> = {
-    out := no_findings()
+    out mut:= no_findings()
     if has_skip(text, "AIS009") {
         out
     } else {
@@ -302,7 +302,7 @@ ais006_command_chunk_unpinned(line, chunk) = {
 }
 
 pub ais006(path: str, text: str) -> vec<Finding> = {
-    out := no_findings()
+    out mut:= no_findings()
     if has_skip(text, "AIS006") {
         out
     } else {
@@ -347,7 +347,7 @@ pub ais006(path: str, text: str) -> vec<Finding> = {
 }
 
 pub ais004(path, text) -> vec<Finding> = {
-    out := no_findings()
+    out mut:= no_findings()
     if has_skip(text, "AIS004") {
         out
     } else {
@@ -481,7 +481,7 @@ ais008_skip_asset(path: str) = {
 }
 
 pub ais008(path, text) -> vec<Finding> = {
-    out := no_findings()
+    out mut:= no_findings()
     if has_skip(text, "AIS008") || ais008_skip_asset(path) {
         out
     } else {
@@ -546,7 +546,7 @@ pub ais008(path, text) -> vec<Finding> = {
 }
 
 pub ais401(path: str, text: str) -> vec<Finding> = {
-    out := no_findings()
+    out mut:= no_findings()
     if has_skip(text, "AIS401") {
         out
     } else {
@@ -582,7 +582,7 @@ pub ais401(path: str, text: str) -> vec<Finding> = {
 
 -- v9.1 experimental: agent permission allow-lists that grant code execution (#137).
 pub ais007(path, text) -> vec<Finding> = {
-    out := no_findings()
+    out mut:= no_findings()
     if has_skip(text, "AIS007") {
         out
     } else {
