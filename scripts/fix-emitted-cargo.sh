@@ -94,7 +94,8 @@ python3 - "$src_dir" <<'PY'
 import pathlib, re, sys
 src = pathlib.Path(sys.argv[1])
 FUNCS = ["read_text", "write_file", "collapse_findings", "resolve_config_text",
-         "scan_path", "scan_path_with_stats", "emit_reports", "emit_github"]
+         "scan_path", "scan_path_with_stats", "emit_reports", "emit_github",
+         "unscanned_reason", "read_bytes_probe"]
 
 def match_paren(s, i):
     # s[i] == '(' ; return index of matching ')' skipping string/char literals

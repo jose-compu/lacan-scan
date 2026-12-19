@@ -314,3 +314,93 @@ pub render_sarif_text(findings, version: str, help_uris: vec<str>, shorts: vec<s
     push(parts, "}}")
     join(parts, "")
 }
+
+-- JSON report with scan stats plus files that were not fully scanned
+-- (#29, #144, v12.4.0). Same document as render_json_stats_text, with
+-- "not_fully_scanned" and "unscanned_files" added to the summary.
+pub render_json_unscanned_text(findings, version: str, files_scanned: int, rules_skipped: int, ignored: int, paths: vec<str>, reasons: vec<str>) -> str = {
+    n := len(findings)
+    parts := new()
+    push(parts, "{{\n")
+    push(parts, indent(1) ++ "\"results\": {{\n")
+    push(parts, indent(2) ++ "\"failed_checks\": " ++ checks_array(findings, 2) ++ "\n")
+    push(parts, indent(1) ++ "}},")
+    push(parts, "\n")
+    push(parts, indent(1) ++ "\"summary\": {{\n")
+    push(parts, kv_int(2, "failed", n, true))
+    push(parts, kv_int(2, "files_scanned", files_scanned, true))
+    push(parts, kv_int(2, "ignored", ignored, true))
+    push(parts, kv_int(2, "rules_skipped", rules_skipped, true))
+    u := len(paths)
+    push(parts, kv_int(2, "not_fully_scanned", u, u > 0))
+    if u > 0 {
+        push(parts, indent(2) ++ "\"unscanned_files\": [\n")
+        i mut:= 0
+        while i < u {
+            pth := "{paths[i]}"
+            rsn := "{reasons[i]}"
+            push(parts, indent(3) ++ "{{\n")
+            push(parts, kv_str(4, "path", pth, true))
+            push(parts, kv_str(4, "reason", rsn, false))
+            if i == u - 1 {
+                push(parts, indent(3) ++ "}}\n")
+            } else {
+                push(parts, indent(3) ++ "}},\n")
+            }
+            i = i + 1
+        }
+        push(parts, indent(2) ++ "]\n")
+    }
+    push(parts, indent(1) ++ "}},")
+    push(parts, "\n")
+    push(parts, kv_str(1, "tool", "lacan", true))
+    push(parts, kv_str(1, "version", version, false))
+    push(parts, "}}")
+    join(parts, "")
+}
+
+kv_bool_true(level: int, key: str) -> str = indent(level) ++ json_quote(key) ++ ": true,\n"
+
+-- SARIF run-level record of files that were not fully scanned (#29, #144).
+-- Uses invocations[].toolExecutionNotifications, the SARIF place for conditions
+-- that kept the tool from analysing an artifact. Unchanged when nothing was skipped.
+pub sarif_with_unscanned(body: str, paths: vec<str>, reasons: vec<str>) -> str = {
+    n := len(paths)
+    if n == 0 {
+        body ++ ""
+    } else {
+        parts := new()
+        push(parts, indent(3) ++ "\"invocations\": [\n")
+        push(parts, indent(4) ++ "{{\n")
+        push(parts, kv_bool_true(5, "executionSuccessful"))
+        push(parts, indent(5) ++ "\"toolExecutionNotifications\": [\n")
+        i mut:= 0
+        while i < n {
+            pth := "{paths[i]}"
+            rsn := "{reasons[i]}"
+            push(parts, indent(6) ++ "{{\n")
+            push(parts, indent(7) ++ "\"locations\": [\n")
+            push(parts, indent(8) ++ "{{\n")
+            push(parts, indent(9) ++ "\"physicalLocation\": {{\n")
+            push(parts, indent(10) ++ "\"artifactLocation\": {{\n")
+            push(parts, kv_str(11, "uri", pth, false))
+            push(parts, indent(10) ++ "}}\n")
+            push(parts, indent(9) ++ "}}\n")
+            push(parts, indent(8) ++ "}}\n")
+            push(parts, indent(7) ++ "],\n")
+            push(parts, kv_str(7, "level", "warning", true))
+            push(parts, indent(7) ++ "\"message\": " ++ text_object(7, "Not fully scanned: " ++ rsn) ++ "\n")
+            if i == n - 1 {
+                push(parts, indent(6) ++ "}}\n")
+            } else {
+                push(parts, indent(6) ++ "}},\n")
+            }
+            i = i + 1
+        }
+        push(parts, indent(5) ++ "]\n")
+        push(parts, indent(4) ++ "}}\n")
+        push(parts, indent(3) ++ "],\n")
+        marker := "\n" ++ indent(3) ++ "\"tool\": {{\n"
+        replace(body, marker, join(parts, "") ++ marker)
+    }
+}

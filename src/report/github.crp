@@ -271,3 +271,27 @@ test "clean summary when there are no findings" = {
     assert_eq(contains(out, "No findings."), true)
     assert_eq(contains(out, "Scanned 3 files."), true)
 }
+
+-- Section listing files that were not fully scanned, for the job summary (#29).
+pub render_github_unscanned(paths: vec<str>, reasons: vec<str>) -> str = {
+    n := len(paths)
+    if n == 0 {
+        ""
+    } else {
+        parts := empty_strs()
+        push(parts, "\n### Not fully scanned ({n})\n\n")
+        push(parts, "These files were not analyzed completely, so a clean result does not cover them.\n\n")
+        push(parts, "| File | Reason |\n| --- | --- |\n")
+        limit := if n < 50 { n } else { 50 }
+        i mut:= 0
+        while i < limit {
+            push(parts, "| `" ++ md_escape(paths[i]) ++ "` | " ++ md_escape(reasons[i]) ++ " |\n")
+            i = i + 1
+        }
+        if n > limit {
+            more := n - limit
+            push(parts, "\n{more} more are listed in the JSON and SARIF reports.\n")
+        }
+        join(parts, "")
+    }
+}

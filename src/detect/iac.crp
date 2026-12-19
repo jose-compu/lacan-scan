@@ -6,15 +6,14 @@
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
 use detect.gpu { infra_line, infra_detail }
-use text { re_find_line,  path_extension, read_text }
+use text { re_find_line, re_find_lines, path_extension, read_text }
 
 pub ais501(path, text) -> vec<Finding> = {
     out := new()
     if has_skip(text, "AIS501") {
         out
     } else {
-        line := re_find_line("(?im)^\\s*ENV\\s+LD_PRELOAD(\\s|=)", text)
-        if line > 0 {
+        for line in re_find_lines("(?im)^\\s*ENV\\s+LD_PRELOAD(\\s|=)", text) {
             push(out, make_finding(
                 "AIS501",
                 Severity.Critical,
@@ -36,8 +35,7 @@ pub ais502(path: str, text: str) -> vec<Finding> = {
     } else {
         has_gpu := contains(text, "nvidia.com/gpu")
         if has_gpu {
-            line_ld := re_find_line("(?i)LD_PRELOAD", text)
-            if line_ld > 0 {
+            for line_ld in re_find_lines("(?i)LD_PRELOAD", text) {
                 push(out, make_finding(
                     "AIS502",
                     Severity.High,
@@ -48,8 +46,7 @@ pub ais502(path: str, text: str) -> vec<Finding> = {
                     "GPU workload sets LD_PRELOAD"
                 ))
             }
-            line_priv := re_find_line("(?i)privileged\\s*:\\s*true", text)
-            if line_priv > 0 {
+            for line_priv in re_find_lines("(?i)privileged\\s*:\\s*true", text) {
                 push(out, make_finding(
                     "AIS502",
                     Severity.High,
@@ -72,8 +69,9 @@ pub ais504(path: str, text: str) -> vec<Finding> = {
     } else {
         ext := to_lower(path_extension(path))
         if ext == "tf" || ext == "tofu" {
-            line_pub := re_find_line("(?i)(public-read|block_public_acls\\s*=\\s*false)", text)
-            if line_pub > 0 {
+            pub_lines := re_find_lines("(?i)(public-read|block_public_acls\\s*=\\s*false)", text)
+            if len(pub_lines) > 0 {
+              for line_pub in pub_lines {
                 push(out, make_finding(
                     "AIS504",
                     Severity.High,
@@ -83,6 +81,7 @@ pub ais504(path: str, text: str) -> vec<Finding> = {
                     line_pub,
                     "Terraform bucket/checkpoint storage allows public access"
                 ))
+              }
             } else {
                 line_noenc := re_find_line("(?i)resource\\s+aws_s3_bucket", text)
                 if line_noenc > 0 {

@@ -712,3 +712,68 @@ pub pipe_line_doc_installer(line: str) -> bool = {
 pub re_is_match(pattern: str, text: str) -> bool = is_match(regex(pattern), text)
 
 pub re_find_line(pattern: str, text: str) -> int = match_line(regex(pattern), text)
+
+use lacan_shim { regex_match_lines }
+-- Every occurrence (#28, v12.4.0): 1-based line numbers of all matches of
+-- pattern in text, ascending, at most one entry per line (capped at 200).
+pub re_find_lines(pattern: str, text: str) -> vec<int> = regex_match_lines(pattern, text)
+
+test "re_find_lines reports every matching line once" = {
+    xs := re_find_lines("x", "é x x\nb\nc x")
+    assert_eq(len(xs), 2)
+    assert_eq(xs[0], 1)
+    assert_eq(xs[1], 3)
+}
+
+test "re_find_lines handles multiline matches" = {
+    xs := re_find_lines("(?s)a.*?b", "a\nb\nx\na b\nb")
+    assert_eq(len(xs), 2)
+    assert_eq(xs[0], 1)
+    assert_eq(xs[1], 4)
+}
+
+test "re_find_lines is empty without a match" = {
+    assert_eq(len(re_find_lines("q", "none")), 0)
+}
+
+use lacan_shim { mono_millis }
+
+-- Milliseconds from a monotonic clock (v12.4.0, #144).
+pub clock_millis() -> int = mono_millis()
+
+-- Why a discovered file cannot be read as text, or "" when it can (#29, #144).
+-- "oversized": larger than 10 MiB; "not valid UTF-8": binary or wrongly encoded;
+-- "unreadable": the read failed; "Git LFS pointer": content stored in LFS and
+-- not fetched (default actions/checkout).
+pub unscanned_reason(path: str) -> str = {
+    size := file_len(path)
+    if size > 10485760 {
+        "larger than 10 MiB"
+    } else if size <= 0 {
+        ""
+    } else {
+        t := read_to_string(path) catch e -> "\u{0}lacan-read-error"
+        if t == "\u{0}lacan-read-error" {
+            probe := read_bytes_probe(path)
+            probe
+        } else if is_lfs_pointer(t) {
+            "Git LFS pointer"
+        } else {
+            ""
+        }
+    }
+}
+
+-- Distinguish invalid UTF-8 from other read errors.
+read_bytes_probe(path: str) -> str = {
+    t := read_to_string(path) catch e -> "ERR"
+    if t == "ERR" {
+        "not valid UTF-8 or unreadable"
+    } else {
+        ""
+    }
+}
+
+is_lfs_pointer(t: str) -> bool = {
+    starts_with(t, "version https://git-lfs.github.com/spec/v1") && len(lines(t)) <= 6
+}

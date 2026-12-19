@@ -1,0 +1,286 @@
+-- AIS005 (HIGH, experimental, v12.4.0, #9): skills and agent settings or hooks
+-- that run shell commands when loaded.
+--
+-- 1. SKILL.md files and .claude/commands/*.md command files: dynamic context
+--    injection, where `!` + backtick command or a ```! fenced block runs a shell
+--    command before the skill content reaches the model. The `!` must start the
+--    line or follow whitespace. Lines inside ordinary fenced code blocks are
+--    documentation examples and stay clean.
+-- 2. Skill frontmatter `hooks:` that register a `type: command` hook.
+-- 3. Agent settings (.claude/settings.json, .claude/settings.local.json,
+--    .cursor/hooks.json, .gemini/settings.json, and similar) whose hooks run a
+--    command on load or session start: SessionStart, Setup, sessionStart,
+--    InstructionsLoaded.
+
+use finding { Finding, Severity, make_finding, has_skip, no_findings }
+use text { path_basename, re_is_match, drop_chars }
+
+make_ais005(path: str, line: int, msg: str) -> Finding = make_finding(
+    "AIS005",
+    Severity.High,
+    "2.1",
+    "AML.T0010.000",
+    path,
+    line,
+    msg
+)
+
+slash_norm(path: str) -> str = "/" ++ replace(path, "\\", "/")
+
+is_skill_doc(path: str) -> bool = {
+    base := to_lower(path_basename(path))
+    p := to_lower(slash_norm(path))
+    base == "skill.md" || (ends_with(base, ".md") && contains(p, "/.claude/commands/"))
+}
+
+is_agent_settings(path: str) -> bool = {
+    base := to_lower(path_basename(path))
+    p := to_lower(slash_norm(path))
+    json := ends_with(base, ".json")
+    json && (contains(p, "/.claude/") || contains(p, "/.cursor/") || contains(p, "/.gemini/") || contains(p, "/.codex/") || starts_with(p, "/.claude/") || starts_with(p, "/.cursor/") || starts_with(p, "/.gemini/") || starts_with(p, "/.codex/")) && (starts_with(base, "settings") || base == "hooks.json")
+}
+
+-- True when `!` at index i of the line is at the start or follows whitespace,
+-- and is followed by a backtick-quoted non-empty command.
+inject_at(cs: vec<char>, i: int) -> bool = {
+    n := len(cs)
+    if i + 1 >= n {
+        false
+    } else if cs[i + 1] != '`' {
+        false
+    } else if i > 0 && cs[i - 1] != ' ' && cs[i - 1] != '\t' {
+        false
+    } else {
+        j mut:= i + 2
+        close mut:= 0 - 1
+        while j < n && close < 0 {
+            if cs[j] == '`' {
+                close = j
+            }
+            j = j + 1
+        }
+        close > i + 2
+    }
+}
+
+line_has_inline_injection(line: str) -> bool = {
+    cs := chars(line)
+    n := len(cs)
+    found mut:= false
+    i mut:= 0
+    while i < n && !found {
+        if cs[i] == '!' && inject_at(cs, i) {
+            found = true
+        }
+        i = i + 1
+    }
+    found
+}
+
+fence_marker(line: str) -> str = {
+    t := trim(line)
+    if starts_with(t, "```") {
+        "```"
+    } else if starts_with(t, "~~~") {
+        "~~~"
+    } else {
+        ""
+    }
+}
+
+is_bang_fence(line: str) -> bool = {
+    t := trim(line)
+    starts_with(t, "```!") || starts_with(t, "~~~!")
+}
+
+scan_skill_doc(path: str, text: str) -> vec<Finding> = {
+    out := no_findings()
+    ls := lines(text)
+    n := len(ls)
+    in_fence mut:= false
+    in_front mut:= n > 0 && trim(ls[0]) == "---"
+    in_hooks mut:= false
+    i mut:= 0
+    while i < n && len(out) < 200 {
+        line := ls[i]
+        t := trim(line)
+        if in_front {
+            if i > 0 && (t == "---" || t == "...") {
+                in_front = false
+            } else if i > 0 {
+                if re_is_match("^hooks\\s*:", line) {
+                    in_hooks = true
+                } else if re_is_match("^[A-Za-z_-]+\\s*:", line) {
+                    in_hooks = false
+                }
+                if in_hooks && re_is_match("^\\s*(-\\s*)?type\\s*:\\s*['\"]?command['\"]?\\s*$", line) {
+                    push(out, make_ais005(path, i + 1, "Skill frontmatter registers a command hook that runs when the skill is loaded (experimental)"))
+                }
+            }
+        } else if in_fence {
+            if fence_marker(line) != "" && !is_bang_fence(line) {
+                in_fence = false
+            }
+        } else if is_bang_fence(line) {
+            push(out, make_ais005(path, i + 1, "Skill runs a shell command on load through a dynamic context block (experimental)"))
+            in_fence = true
+        } else if fence_marker(line) != "" {
+            in_fence = true
+        } else if line_has_inline_injection(line) {
+            push(out, make_ais005(path, i + 1, "Skill runs a shell command on load through dynamic context injection (experimental)"))
+        }
+        i = i + 1
+    }
+    out
+}
+
+after_colon_opens(rest: str) -> bool = {
+    t := trim(rest)
+    starts_with(t, "[") || starts_with(t, open_brace())
+}
+
+-- Text after `"key"` and optional spaces and a colon, or "none" when the line
+-- does not have that shape.
+value_after_key(line: str, key: str) -> str = {
+    t := trim(line)
+    quoted := "\"" ++ key ++ "\""
+    if !starts_with(t, quoted) {
+        "none"
+    } else {
+        rest := trim(drop_chars(t, len(chars(quoted))))
+        if !starts_with(rest, ":") {
+            "none"
+        } else {
+            trim(drop_chars(rest, 1))
+        }
+    }
+}
+
+opens_block(v: str) -> bool = starts_with(v, "[") || starts_with(v, open_brace())
+
+open_brace() -> str = match from_code(123) {
+    some(c) -> "{c}"
+    none -> ""
+}
+
+is_load_event_key(line: str) -> bool = {
+    hit mut:= false
+    if opens_block(value_after_key(line, "SessionStart")) { hit = true }
+    if opens_block(value_after_key(line, "Setup")) { hit = true }
+    if opens_block(value_after_key(line, "sessionStart")) { hit = true }
+    if opens_block(value_after_key(line, "InstructionsLoaded")) { hit = true }
+    hit
+}
+
+any_event_key(line: str) -> bool = {
+    t := trim(line)
+    if !starts_with(t, "\"") {
+        false
+    } else {
+        cs := chars(t)
+        j mut:= 1
+        while j < len(cs) && cs[j] != '"' {
+            j = j + 1
+        }
+        if j >= len(cs) {
+            false
+        } else {
+            opens_block(after_colon_text(trim(drop_chars(t, j + 1))))
+        }
+    }
+}
+
+after_colon_text(rest: str) -> str = {
+    r := trim(rest)
+    if starts_with(r, ":") {
+        trim(drop_chars(r, 1))
+    } else {
+        "none"
+    }
+}
+
+command_hook_line(line: str) -> bool = {
+    v := value_after_key_anywhere(line, "command")
+    typed := value_after_key_anywhere(line, "type")
+    (starts_with(v, "\"") && len(chars(v)) > 2 && !starts_with(v, "\"\"")) || starts_with(typed, "\"command\"")
+}
+
+-- Value of `"key":` anywhere on the line, or "none".
+value_after_key_anywhere(line: str, key: str) -> str = {
+    needle := "\"" ++ key ++ "\""
+    pos := match find(line, needle) {
+        some(k) -> k
+        none -> 0 - 1
+    }
+    if pos < 0 {
+        "none"
+    } else {
+        rest := trim(drop_chars(line, pos + len(chars(needle))))
+        if starts_with(rest, ":") {
+            trim(drop_chars(rest, 1))
+        } else {
+            "none"
+        }
+    }
+}
+
+-- Hooks under a load event: from the event key until the next sibling event key
+-- at the same or lower indentation, or until the hooks object ends.
+scan_agent_settings(path: str, text: str) -> vec<Finding> = {
+    out := no_findings()
+    ls := lines(text)
+    n := len(ls)
+    active mut:= false
+    event_indent mut:= 0
+    reported mut:= false
+    i mut:= 0
+    while i < n && len(out) < 200 {
+        line := ls[i]
+        ind := leading_indent(line)
+        if is_load_event_key(line) {
+            active = true
+            event_indent = ind
+            reported = false
+            if command_hook_line(line) {
+                push(out, make_ais005(path, i + 1, "Agent settings run a shell command hook on session start or load (experimental)"))
+                reported = true
+            }
+        } else if active {
+            if trim(line) != "" && ind <= event_indent && (any_event_key(line) || starts_with(trim(line), "}") || starts_with(trim(line), "]")) {
+                active = false
+            } else if !reported && command_hook_line(line) {
+                push(out, make_ais005(path, i + 1, "Agent settings run a shell command hook on session start or load (experimental)"))
+                reported = true
+            }
+        }
+        i = i + 1
+    }
+    out
+}
+
+leading_indent(line: str) -> int = {
+    k mut:= 0
+    done mut:= false
+    for c in chars(line) {
+        if !done && (c == ' ' || c == '\t') {
+            k = k + 1
+        } else {
+            done = true
+        }
+    }
+    k
+}
+
+pub ais005(path: str, text: str) -> vec<Finding> = {
+    if has_skip(text, "AIS005") {
+        no_findings()
+    } else if is_skill_doc(path) {
+        scan_skill_doc(path, text)
+    } else if is_agent_settings(path) {
+        scan_agent_settings(path, text)
+    } else {
+        no_findings()
+    }
+}
+
+pub scan_skill(path: str, text: str) -> vec<Finding> = ais005(path, text)

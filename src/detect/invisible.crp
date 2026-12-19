@@ -1,6 +1,6 @@
 -- AIS101: invisible, bidi, and Unicode tag-block characters (migrated from lacan_shim).
 
-use text { char_slice, path_extension, re_is_match }
+use text { char_slice, path_extension, re_is_match, re_find_lines }
 
 cp_str(u: int) -> str = match from_code(u) {
     some(c) -> "{c}"
@@ -236,6 +236,32 @@ pub find_invisible_line_in(path: str, text: str) -> int = {
     }
     0
 }
+
+new_inv_ints() -> vec<int> = re_find_lines("a", "")
+
+-- Every line with invisible or bidi characters (#28, v12.4.0).
+pub find_invisible_lines_in(path: str, text: str) -> vec<int> = {
+    hits := new_inv_ints()
+    ipynb := to_lower(path_extension(path)) == "ipynb"
+    ls := lines(text)
+    n := len(ls)
+    i mut:= 0
+    while i < n {
+        raw := ls[i]
+        line := if i == 0 { strip_leading_bom(raw) } else { raw }
+        cps := str_codepoints(line)
+        if !(line_is_code_comment(line) && !line_has_bidi_or_tag_issue(cps)) {
+            if line_has_invisible_issue(cps) {
+                if !(ipynb && line_ipynb_widget_placeholder_zwsp(line, cps)) {
+                    push(hits, i + 1)
+                }
+            }
+        }
+        i = i + 1
+    }
+    hits
+}
+
 
 pub find_invisible_line(text: str) -> int = find_invisible_line_in("", text)
 
