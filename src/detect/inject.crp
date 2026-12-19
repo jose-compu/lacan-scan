@@ -1,4 +1,5 @@
 use detect.invisible { find_invisible_line_in }
+use detect.decode { decode_hidden_payloads }
 -- Prompt injection and control-token detectors.
 -- lacan:skip=AIS101:pattern literals and unit tests in this module
 -- lacan:skip=AIS102:pattern literals and unit tests in this module
@@ -19,7 +20,7 @@ first_finding_is_high(fs: vec<Finding>) = {
 finding_is_high(f) = {
     severity_rank(f.severity) >= severity_rank(Severity.High)
 }
-use lacan_shim { decode_hidden_payloads, chat_template_issue, prompt_sink_line }
+use lacan_shim { chat_template_issue, prompt_sink_line }
 use text { re_find_line,  re_is_match, path_basename, path_extension, read_text, line_is_hidden_markup }
 
 -- v7.2 experimental: retrieved or user data reaches a system prompt (same function).

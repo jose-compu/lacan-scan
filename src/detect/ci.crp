@@ -11,16 +11,16 @@
 -- script (AIS002 run form; the AI-step form stays in detect/agent).
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { ci_line, ci_detail }
+use detect.ci_takeover { ci_first_hit }
 use text { read_text }
 
 rule_finding(id, severity, topic, atlas, path, text, message) -> vec<Finding> = {
     out := new()
     if !has_skip(text, id) {
-        line := ci_line(id, path, text)
-        if line > 0 {
-            push(out, make_finding(id, severity, topic, atlas, path, line,
-                message ++ ": " ++ ci_detail(id, path, text)))
+        hit := ci_first_hit(id, path, text)
+        if hit.hit_line > 0 {
+            push(out, make_finding(id, severity, topic, atlas, path, hit.hit_line,
+                message ++ ": " ++ hit.hit_detail))
         }
     }
     out

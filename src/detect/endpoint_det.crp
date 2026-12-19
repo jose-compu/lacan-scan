@@ -446,7 +446,8 @@ endpoint_hits(check: str, kind: str, text: str) -> vec<str> = {
                 val := strip_env_value(caps[2])
                 d := judge_str(check, caps[1], val)
                 if d != "" {
-                    push(out, encode_hit(caps[1], ls[i], d))
+                    ek := caps[1]
+                    push(out, encode_hit(ek, ls[i], d))
                 }
             }
             i = i + 1
