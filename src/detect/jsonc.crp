@@ -2,7 +2,7 @@
 
 use text { char_slice, char_find_from }
 
-pub empty_strs() -> vec<str> = new()
+pub new_str_vec() -> vec<str> = new()
 
 pub norm_path(path: str) -> str = replace(path, "\\", "/")
 

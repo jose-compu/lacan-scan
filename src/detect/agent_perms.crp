@@ -1,6 +1,6 @@
 -- AIS007: agent permission allow-lists that grant code execution (migrated from lacan_shim).
 
-use detect.jsonc { empty_strs,  strip_jsonc, json_array_items, json_get, json_is_obj, json_is_arr, norm_path, in_dir, line_of_substr }
+use detect.jsonc { new_str_vec,  strip_jsonc, json_array_items, json_get, json_is_obj, json_is_arr, norm_path, in_dir, line_of_substr }
 use text { char_slice, char_find_from }
 
 is_runner(w: str) = {
@@ -56,7 +56,7 @@ trim_start_char(s: str, target: int) -> str = {
 split_ws_words(s: str) -> vec<str> = {
     cs := chars(s)
     n := len(cs)
-    out := empty_strs()
+    out := new_str_vec()
     i mut:= 0
     while i < n {
         while i < n && (code(cs[i]) == 32 || code(cs[i]) == 9 || code(cs[i]) == 10 || code(cs[i]) == 13) {

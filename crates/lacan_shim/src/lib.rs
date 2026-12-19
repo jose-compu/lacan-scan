@@ -4,14 +4,12 @@
 mod artifacts;
 mod flow;
 mod endpoint;
-mod approval;
 mod ci_takeover;
 mod tool_poison;
 mod model_load;
 mod prompt;
 mod sarif;
 pub use endpoint::{endpoint_detail, endpoint_line};
-pub use approval::{approval_detail, approval_line};
 pub use ci_takeover::{ci_detail, ci_line};
 pub use tool_poison::{tool_conceal_line, tool_secret_read_line, tool_shadow_line};
 pub use flow::llm_sink_line;

@@ -17,8 +17,6 @@ extern rust lacan_shim {
     hf_trust_remote_code_lines(path: str, text: str) -> vec<int>
     endpoint_line(rule: str, path: str, text: str) -> int
     endpoint_detail(rule: str, path: str, text: str) -> str
-    approval_line(rule: str, path: str, text: str) -> int
-    approval_detail(rule: str, path: str, text: str) -> str
     ci_line(rule: str, path: str, text: str) -> int
     ci_detail(rule: str, path: str, text: str) -> str
     tool_conceal_line(path: str, text: str) -> int
