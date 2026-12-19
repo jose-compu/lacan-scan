@@ -5,7 +5,7 @@ use finding { Severity, make_finding, severity_name, singleton_finding }
 use lacan_shim { sarif_fingerprints }
 use text { str_vec_push, sarif_security_severity, render_text_report, render_junit_report, write_file }
 use rules { rule_help_uri, rule_short_description, rule_full_description }
-use report.jsonout { render_json_text, render_json_stats_text, render_sarif_text }
+use report.jsonout { render_json_text, render_json_stats_text, render_sarif_text, render_json_unscanned_text, sarif_with_unscanned }
 
 sarif_level(sev_name: str) -> str = {
     if sev_name == "CRITICAL" || sev_name == "HIGH" {
@@ -225,4 +225,35 @@ test "render_json_with_stats keeps failed and adds counts" = {
     assert_eq(report_mentions(body, "\"files_scanned\": 7"), true)
     assert_eq(report_mentions(body, "\"rules_skipped\": 1"), true)
     assert_eq(report_mentions(body, "\"ignored\": 2"), true)
+}
+
+pub render_json_with_unscanned(findings, version, files_scanned, rules_skipped, ignored, paths: vec<str>, reasons: vec<str>) = {
+    render_json_unscanned_text(findings, version, files_scanned, rules_skipped, ignored, paths, reasons)
+}
+
+pub render_sarif_with_unscanned(findings, version, paths: vec<str>, reasons: vec<str>) = {
+    sarif_with_unscanned(render_sarif(findings, version), paths, reasons)
+}
+
+-- Lines listing files that were not fully scanned (#29). At most 20 entries
+-- are listed unless verbose is set.
+pub render_unscanned_text(paths: vec<str>, reasons: vec<str>, verbose: bool) = {
+    n := len(paths)
+    if n == 0 {
+        ""
+    } else {
+        parts := new()
+        limit := if verbose { n } else { if n < 20 { n } else { 20 } }
+        push(parts, "Not fully scanned ({n}):\n")
+        i mut:= 0
+        while i < limit {
+            push(parts, "  " ++ paths[i] ++ ": " ++ reasons[i] ++ "\n")
+            i = i + 1
+        }
+        if n > limit {
+            more := n - limit
+            push(parts, "  {more} more (use --verbose to list all)\n")
+        }
+        join(parts, "")
+    }
 }

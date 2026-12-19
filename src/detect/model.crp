@@ -3,7 +3,7 @@
 use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
 use detect.inject { ais106 }
 use lacan_shim { safetensors_header_issue, safetensors_diff_issue, gguf_header_issue, gguf_chat_templates, model_format_issue, hf_unpinned_from_pretrained_lines, hf_trust_remote_code_lines }
-use text { re_find_line,  ngram_count, path_extension, file_len }
+use text { re_find_line, re_find_lines, ngram_count, path_extension, file_len }
 
 pub ais202(path: str, text: str) -> vec<Finding> = {
     out := new()
@@ -76,11 +76,10 @@ pub ais204(path: str, text: str) -> vec<Finding> = {
         ext := to_lower(path_extension(path))
         is_train := ext == "json" || ext == "jsonl" || ext == "csv" || ext == "tsv"
         if is_train {
-            line := re_find_line(
+            for line in re_find_lines(
                 "(?i)(backdoor_trigger|label_poison|single_label_trigger|rare_phrase_backdoor)",
                 text
-            )
-            if line > 0 {
+            ) {
                 push(out, make_finding(
                     "AIS204",
                     Severity.Medium,
@@ -159,8 +158,7 @@ pub ais210(path, text) -> vec<Finding> = {
     if has_skip(text, "AIS210") {
         out
     } else {
-        line := re_find_line("(?i)(distillation_corpus|logit[-_ ]?extract|harvest[_ ]?(logits|outputs|completions)|scrape[_ ]?(model|llm)[_ ]?outputs)", text)
-        if line > 0 {
+        for line in re_find_lines("(?i)(distillation_corpus|logit[-_ ]?extract|harvest[_ ]?(logits|outputs|completions)|scrape[_ ]?(model|llm)[_ ]?outputs)", text) {
             push(out, make_finding(
                 "AIS210",
                 Severity.Medium,

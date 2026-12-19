@@ -1,4 +1,4 @@
-use text { re_find_line,  re_is_match }
+use text { re_find_line, re_find_lines, re_is_match }
 -- LLM I/O detectors.
 -- lacan:skip=AIS108:pattern literals and unit tests in this module
 
@@ -31,8 +31,7 @@ pub ais302(path, text) -> vec<Finding> = {
     if has_skip(text, "AIS302") {
         out
     } else {
-        line := re_find_line("(?i)(blocked_words|banned_words|keyword_blocklist|forbidden_words)\\s*=", text)
-        if line > 0 {
+        for line in re_find_lines("(?i)(blocked_words|banned_words|keyword_blocklist|forbidden_words)\\s*=", text) {
             push(out, make_finding(
                 "AIS302",
                 Severity.Low,
@@ -52,8 +51,7 @@ pub ais303(path, text) -> vec<Finding> = {
     if has_skip(text, "AIS303") {
         out
     } else {
-        line := re_find_line("(?i)(logprobs|top_logprobs)\\s*=\\s*(True|true|[1-9])", text)
-        if line > 0 {
+        for line in re_find_lines("(?i)(logprobs|top_logprobs)\\s*=\\s*(True|true|[1-9])", text) {
             push(out, make_finding(
                 "AIS303",
                 Severity.Low,
@@ -91,8 +89,8 @@ pub ais105(path: str, text: str) -> vec<Finding> = {
         i mut:= 0
         while i < len(patterns) {
             pat := patterns[i]
-            line := re_find_line(pat, text)
-            if line > 0 && line <= len(lines) && !ais105_skip_ranking_comment(lines[line - 1]) {
+            for line in re_find_lines(pat, text) {
+              if line <= len(lines) && !ais105_skip_ranking_comment(lines[line - 1]) {
                 push(out, make_finding(
                     "AIS105",
                     Severity.Medium,
@@ -102,6 +100,7 @@ pub ais105(path: str, text: str) -> vec<Finding> = {
                     line,
                     "Text appears aimed at evading LLM/human safety reviewers"
                 ))
+              }
             }
             i = i + 1
         }
@@ -117,7 +116,7 @@ pub ais108(path, text) -> vec<Finding> = {
         has_flatten := re_find_line("apply_chat_template", text) > 0
         has_special := re_find_line("add_special_tokens\\s*=\\s*True", text) > 0
         if has_flatten && has_special {
-            line := re_find_line("add_special_tokens\\s*=\\s*True", text)
+            for line in re_find_lines("add_special_tokens\\s*=\\s*True", text) {
             push(out, make_finding(
                 "AIS108",
                 Severity.Medium,
@@ -127,6 +126,7 @@ pub ais108(path, text) -> vec<Finding> = {
                 line,
                 "apply_chat_template output is tokenized with add_special_tokens=True"
             ))
+            }
         }
         out
     }
@@ -154,22 +154,27 @@ pub ais304(path: str, text: str) -> vec<Finding> = {
     } else {
         has_lp := re_find_line("(?i)(logprobs|top_logprobs)\\s*=\\s*(True|true|[1-9])", text) > 0
         has_rate := re_find_line("(?i)(rate_limit|rate-limit|ratelimit|throttle|requests_per|rpm|tpm)", text) > 0
-        line := re_find_line("(?i)(logprobs|top_logprobs)", text)
         lines := lines(text)
-        on_import mut:= false
-        if line > 0 && line <= len(lines) {
-            on_import = ais304_import_line(lines[line - 1])
-        }
-        if has_lp && !has_rate && !on_import {
-            push(out, make_finding(
-                "AIS304",
-                Severity.Medium,
-                "6.0",
-                "AML.T0000.000",
-                path,
-                line,
-                "Serving config exposes logprobs/logits without an obvious rate limit"
-            ))
+        if has_lp && !has_rate {
+            lp_lines := re_find_lines("(?i)(logprobs|top_logprobs)", text)
+            -- Report every line that is not an import (#28).
+            k mut:= 0
+            while k < len(lp_lines) {
+                line := lp_lines[k]
+                on_import := line <= len(lines) && ais304_import_line(lines[line - 1])
+                if !on_import {
+                    push(out, make_finding(
+                        "AIS304",
+                        Severity.Medium,
+                        "6.0",
+                        "AML.T0000.000",
+                        path,
+                        line,
+                        "Serving config exposes logprobs/logits without an obvious rate limit"
+                    ))
+                }
+                k = k + 1
+            }
         }
         out
     }

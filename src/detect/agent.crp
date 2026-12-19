@@ -1,10 +1,11 @@
 -- Agent / hook / shell primitives (v1 subset).
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
+use detect.skill { scan_skill }
 use detect.mcp { ais006_config_findings }
 use detect.agent_perms { agent_permission_line, agent_permission_entry }
 use detect.pipe_npm { pipe_line_regex_def, npm_lifecycle_hook_line, line_is_pipe_shell_risk }
-use text { re_find_line,  re_is_match, 
+use text { re_find_line, re_find_lines, re_is_match, 
     gha_step_item_line, mcp_remote_url_allowed, path_basename, path_extension, read_text,
     pipe_line_trusted, pipe_line_doc_installer }
 
@@ -201,8 +202,7 @@ pub ais001(path: str, text: str) -> vec<Finding> = {
             }
         }
         if contains(path, ".git/config") || contains(path, "/dot-git/config") {
-            line := re_find_line("(?i)hooksPath\\s*=", text)
-            if line > 0 {
+            for line in re_find_lines("(?i)hooksPath\\s*=", text) {
                 push(out, make_finding(
                     "AIS001",
                     Severity.High,
@@ -224,8 +224,7 @@ pub ais003(path: str, text: str) -> vec<Finding> = {
         out
     } else {
         if ends_with(to_lower(path), ".vscode/tasks.json") {
-            line := re_find_line("(?i)\"runon\"\\s*:\\s*\"folderopen\"", text)
-            if line > 0 {
+            for line in re_find_lines("(?i)\"runon\"\\s*:\\s*\"folderopen\"", text) {
                 push(out, make_finding(
                     "AIS003",
                     Severity.High,
@@ -367,8 +366,7 @@ pub ais004(path, text) -> vec<Finding> = {
             }
         }
         if base == "setup.py" {
-            line := re_find_line("(?i)\\bcmdclass\\s*=", text)
-            if line > 0 {
+            for line in re_find_lines("(?i)\\bcmdclass\\s*=", text) {
                 push(out, make_finding(
                     "AIS004",
                     Severity.Medium,
@@ -395,20 +393,23 @@ ais008_pipe_line_ok(line, path) = {
         pipe_line_regex_def(line)
 }
 
-ais008_first_untrusted_pipe(text: str, pattern: str, path: str) -> int = {
+new_line_ints() -> vec<int> = re_find_lines("a", "")
+
+-- Every matching line (#28), same per-line checks as the former first-match helper.
+ais008_all_untrusted_pipes(text: str, pattern: str, path: str) -> vec<int> = {
+    hits := new_line_ints()
     lines := lines(text)
-    hit mut:= 0
     i mut:= 0
-    while i < len(lines) && hit == 0 {
+    while i < len(lines) && len(hits) < 200 {
         line := lines[i]
         if re_is_match(pattern, line) {
             if !ais008_pipe_line_ok(line, path) {
-                hit = i + 1
+                push(hits, i + 1)
             }
         }
         i = i + 1
     }
-    hit
+    hits
 }
 
 ais008_devtcp_dangerous(line: str) = {
@@ -458,20 +459,20 @@ ais008_devtcp_probe_ok(line) = {
     }
 }
 
-ais008_first_bad_devtcp(text: str) -> int = {
+ais008_all_bad_devtcp(text: str) -> vec<int> = {
+    hits := new_line_ints()
     lines := lines(text)
-    hit mut:= 0
     i mut:= 0
-    while i < len(lines) && hit == 0 {
+    while i < len(lines) && len(hits) < 200 {
         line := lines[i]
         if contains(line, "/dev/tcp/") {
             if !ais008_devtcp_probe_ok(line) {
-                hit = i + 1
+                push(hits, i + 1)
             }
         }
         i = i + 1
     }
-    hit
+    hits
 }
 
 ais008_skip_asset(path: str) = {
@@ -485,8 +486,7 @@ pub ais008(path, text) -> vec<Finding> = {
     if has_skip(text, "AIS008") || ais008_skip_asset(path) {
         out
     } else {
-        devtcp_line := ais008_first_bad_devtcp(text)
-        if devtcp_line > 0 {
+        for devtcp_line in ais008_all_bad_devtcp(text) {
             push(out, make_finding(
                 "AIS008",
                 Severity.High,
@@ -503,8 +503,7 @@ pub ais008(path, text) -> vec<Finding> = {
         i mut:= 0
         while i < len(shell_patterns) {
             pat := shell_patterns[i]
-            line := re_find_line(pat, text)
-            if line > 0 {
+            for line in re_find_lines(pat, text) {
                 push(out, make_finding(
                     "AIS008",
                     Severity.High,
@@ -517,8 +516,8 @@ pub ais008(path, text) -> vec<Finding> = {
             }
             i = i + 1
         }
-        curl_line := ais008_first_untrusted_pipe(text, "curl[^\\n]*\\|\\s*(ba)?sh", path)
-        if curl_line > 0 && line_is_pipe_shell_risk(path, text, curl_line) {
+        for curl_line in ais008_all_untrusted_pipes(text, "curl[^\\n]*\\|\\s*(ba)?sh", path) {
+          if line_is_pipe_shell_risk(path, text, curl_line) {
             push(out, make_finding(
                 "AIS008",
                 Severity.High,
@@ -528,9 +527,10 @@ pub ais008(path, text) -> vec<Finding> = {
                 curl_line,
                 "Reverse-shell or pipe-to-shell primitive matched"
             ))
+          }
         }
-        wget_line := ais008_first_untrusted_pipe(text, "wget[^\\n]*\\|\\s*(ba)?sh", path)
-        if wget_line > 0 && line_is_pipe_shell_risk(path, text, wget_line) {
+        for wget_line in ais008_all_untrusted_pipes(text, "wget[^\\n]*\\|\\s*(ba)?sh", path) {
+          if line_is_pipe_shell_risk(path, text, wget_line) {
             push(out, make_finding(
                 "AIS008",
                 Severity.High,
@@ -540,6 +540,7 @@ pub ais008(path, text) -> vec<Finding> = {
                 wget_line,
                 "Reverse-shell or pipe-to-shell primitive matched"
             ))
+          }
         }
         out
     }
@@ -561,8 +562,7 @@ pub ais401(path: str, text: str) -> vec<Finding> = {
             i mut:= 0
             while i < len(patterns) {
                 pat := patterns[i]
-                line := re_find_line(pat, text)
-                if line > 0 {
+                for line in re_find_lines(pat, text) {
                     push(out, make_finding(
                         "AIS401",
                         Severity.High,
@@ -648,7 +648,8 @@ pub scan_agent(path, text) -> vec<Finding> = {
     acc = concat_findings(acc, ais007(path, text))
     acc = concat_findings(acc, ais002(path, text))
     acc = concat_findings(acc, ais008(path, text))
-    concat_findings(acc, ais401(path, text))
+    acc = concat_findings(acc, ais401(path, text))
+    concat_findings(acc, scan_skill(path, text))
 }
 
 test "ais002 three hop chain" = {

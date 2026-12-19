@@ -16,16 +16,17 @@ use detect.model { scan_model, ais211 }
 use detect.llmio { scan_llmio }
 use detect.iac { scan_iac, scan_infra }
 use report.render {
-    render_text, render_json, render_json_with_stats, render_sarif, render_junit, render_scan_summary
+    render_text, render_json, render_json_with_stats, render_sarif, render_junit, render_scan_summary,
+    render_json_with_unscanned, render_sarif_with_unscanned, render_unscanned_text
 }
 use report.dedup { collapse_findings }
 use report.jsonout { char_code_of }
-use report.github { render_github_summary, render_github_annotations }
+use report.github { render_github_summary, render_github_annotations, render_github_unscanned }
 use config { resolve_config_text, union_strs, filter_ignored, config_skip_rules }
 use lacan_shim { git_changed_files, git_is_repo }
 use text {
     split_csv, str_vec_push, filter_paths, cli_args, process_exit, print_line,
-    eprint_line, tool_version, read_text, write_file }
+    eprint_line, tool_version, read_text, write_file, unscanned_reason, clock_millis }
 
 type ScanOpts = {
     path: str
@@ -49,6 +50,8 @@ type ScanOpts = {
     annotation_limit: int
     fail_on_name: str
     summary_sarif: str
+    file_timeout_ms: int
+    verbose: bool
 }
 
 default_outputs() -> vec<str> = {
@@ -80,6 +83,8 @@ print_help() = {
     print_line("  --annotation-limit N  maximum annotations per run (default 10)")
     print_line("  --summary-sarif PATH  SARIF path named in the job summary")
     print_line("  --no-dedup            keep duplicate findings (same-line repeats, versioned docs copies)")
+    print_line("  --file-timeout-ms N   per-file time budget in ms (default 10000; 0 disables)")
+    print_line("  --verbose             list every file that was not fully scanned")
     print_line("  --soft-fail           report findings but exit 0")
     print_line("  --changed-only [REF]  scan only files changed vs REF (default HEAD~1; git repo required)")
     print_line("  --version, -V")
@@ -113,6 +118,8 @@ parse_args(argv: vec<str>) = {
     annotation_limit mut:= 10
     fail_on_name mut:= "HIGH"
     summary_sarif mut:= ""
+    file_timeout_ms mut:= 10000
+    verbose mut:= false
     positional mut:= 0
     i mut:= 0
     n := len(argv)
@@ -188,6 +195,13 @@ parse_args(argv: vec<str>) = {
             if i < n {
                 summary_sarif = argv[i]
             }
+        } else if a == "--verbose" || a == "-v" {
+            verbose = true
+        } else if a == "--file-timeout-ms" {
+            i = i + 1
+            if i < n {
+                file_timeout_ms = parse_timeout(argv[i])
+            }
         } else if a == "--soft-fail" {
             soft_fail = true
         } else if a == "--changed-only" {
@@ -229,6 +243,39 @@ parse_args(argv: vec<str>) = {
         annotation_limit: annotation_limit
         fail_on_name: fail_on_name
         summary_sarif: summary_sarif
+        file_timeout_ms: file_timeout_ms
+        verbose: verbose
+    }
+}
+
+timeout_digit(c: char) -> int = match "{c}" {
+    "0" -> 0
+    "1" -> 1
+    "2" -> 2
+    "3" -> 3
+    "4" -> 4
+    "5" -> 5
+    "6" -> 6
+    "7" -> 7
+    "8" -> 8
+    "9" -> 9
+    _ -> 0
+}
+
+-- Non-negative integer of milliseconds; invalid values keep the default of 10000.
+parse_timeout(s: str) -> int = {
+    d := digits_only(s)
+    if d == "" {
+        10000
+    } else {
+        n mut:= 0
+        for c in chars(d) {
+            n = n * 10 + timeout_digit(c)
+            if n > 3600000 {
+                n = 3600000
+            }
+        }
+        n
     }
 }
 
@@ -282,25 +329,62 @@ take_enabled(found, opts, skip, pack) -> vec<Finding> = {
     out
 }
 
-run_detectors(path, text, class, opts, skip) -> vec<Finding> = {
+run_detectors(path, text, class, opts, skip) -> DetectorRun = {
+    budget := opts.file_timeout_ms
+    t0 := clock_millis()
+    timed_out mut:= false
     acc := take_enabled(scan_agent(path, text), opts, skip, "agent")
-    acc = concat_findings(acc, take_enabled(scan_instruct(path, text), opts, skip, "instruct"))
-    acc = concat_findings(acc, take_enabled(scan_tooldef(path, text), opts, skip, "tooldef"))
-    acc = concat_findings(acc, take_enabled(scan_endpoint(path, text), opts, skip, "endpoint"))
-    acc = concat_findings(acc, take_enabled(scan_approval(path, text), opts, skip, "approval"))
-    acc = concat_findings(acc, take_enabled(scan_ci(path, text), opts, skip, "ci"))
-    if is_inject_class(class) {
+    if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
+    if !timed_out {
+        acc = concat_findings(acc, take_enabled(scan_instruct(path, text), opts, skip, "instruct"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
+    }
+    if !timed_out {
+        acc = concat_findings(acc, take_enabled(scan_tooldef(path, text), opts, skip, "tooldef"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
+    }
+    if !timed_out {
+        acc = concat_findings(acc, take_enabled(scan_endpoint(path, text), opts, skip, "endpoint"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
+    }
+    if !timed_out {
+        acc = concat_findings(acc, take_enabled(scan_approval(path, text), opts, skip, "approval"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
+    }
+    if !timed_out {
+        acc = concat_findings(acc, take_enabled(scan_ci(path, text), opts, skip, "ci"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
+    }
+    if !timed_out && is_inject_class(class) {
         acc = concat_findings(acc, take_enabled(scan_inject(path, text), opts, skip, "inject"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
     }
-    acc = concat_findings(acc, take_enabled(scan_model(path, text), opts, skip, "model"))
-    if is_llmio_class(class) {
+    if !timed_out {
+        acc = concat_findings(acc, take_enabled(scan_model(path, text), opts, skip, "model"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
+    }
+    if !timed_out && is_llmio_class(class) {
         acc = concat_findings(acc, take_enabled(scan_llmio(path, text), opts, skip, "llmio"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
     }
-    if is_iac_class(class) {
+    if !timed_out && is_iac_class(class) {
         acc = concat_findings(acc, take_enabled(scan_iac(path, text), opts, skip, "iac"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
     }
-    acc = concat_findings(acc, take_enabled(scan_infra(path, text), opts, skip, "iac"))
-    acc
+    if !timed_out {
+        acc = concat_findings(acc, take_enabled(scan_infra(path, text), opts, skip, "iac"))
+        if budget > 0 && clock_millis() - t0 > budget { timed_out = true }
+    }
+    DetectorRun {
+        found: acc
+        over_budget: timed_out
+    }
+}
+
+-- Findings of one file plus whether the per-file time budget ran out (#144).
+type DetectorRun = {
+    found: vec<Finding>
+    over_budget: bool
 }
 
 type ScanResult = {
@@ -308,7 +392,12 @@ type ScanResult = {
     files_scanned: int
     rules_skipped: int
     ignored: int
+    unscanned_paths: vec<str>
+    unscanned_reasons: vec<str>
 }
+
+new_path_strs() -> vec<str> = split_csv("")
+
 
 is_non_symlink_file(path: str) = match file_info(path) {
     some(info) -> info.is_file && !info.is_symlink
@@ -391,6 +480,8 @@ scan_path_with_stats(opts) -> ScanResult = {
     cfg := resolve_config_text(opts.path, opts.config_path, opts.no_config)
     skip := union_strs(opts.skip_rules, config_skip_rules(cfg))
     findings := new()
+    unscanned_paths := new_path_strs()
+    unscanned_reasons := new_path_strs()
     files := list_files(opts.path)
     if opts.changed_only {
         if !git_is_repo(opts.path) {
@@ -404,10 +495,22 @@ scan_path_with_stats(opts) -> ScanResult = {
     while i < len(files) {
         path := files[i]
         class := classify(path)
+        reason mut:= unscanned_reason(path)
         text := read_text(path, 10485760)
-        got := run_detectors(path, text, class, opts, skip)
+        t_file := clock_millis()
+        run := run_detectors(path, text, class, opts, skip)
+        got mut:= run.found
         base := if opts.changed_only { opts.changed_base } else { "" }
-        got = concat_findings(got, take_enabled(ais211(path, base), opts, skip, "model"))
+        if !run.over_budget {
+            got = concat_findings(got, take_enabled(ais211(path, base), opts, skip, "model"))
+        }
+        if reason == "" && (run.over_budget || (opts.file_timeout_ms > 0 && clock_millis() - t_file > opts.file_timeout_ms)) {
+            reason = "time budget exceeded"
+        }
+        if reason != "" {
+            push(unscanned_paths, "{path}")
+            push(unscanned_reasons, "{reason}")
+        }
         findings = concat_findings(findings, got)
         i = i + 1
     }
@@ -419,6 +522,8 @@ scan_path_with_stats(opts) -> ScanResult = {
         findings: collapsed
         files_scanned: len(files)
         rules_skipped: len(skip)
+        unscanned_paths: unscanned_paths
+        unscanned_reasons: unscanned_reasons
     }
 }
 
@@ -433,6 +538,18 @@ has_item(xs: vec<str>, item: str) = item in xs
 
 -- Crisp 1.15 lowers len() of a record field as a JSON length; pass the field
 -- through a typed parameter first.
+-- Scan summary line, with the count of files not fully scanned when there are any.
+scan_summary_line(result) -> str = {
+    base := render_scan_summary(result.files_scanned, result.rules_skipped, result.ignored)
+    paths := result.unscanned_paths
+    n := len(paths)
+    if n == 0 {
+        "{base}"
+    } else {
+        "{base}, {n} not fully scanned"
+    }
+}
+
 emit_reports(result, opts) = {
     findings := result.findings
     i mut:= 0
@@ -440,9 +557,13 @@ emit_reports(result, opts) = {
         fmt := opts.outputs[i]
         if fmt == "cli" {
             print_line(render_text(findings))
-            print_line(render_scan_summary(result.files_scanned, result.rules_skipped, result.ignored))
+            print_line(scan_summary_line(result))
+            uns := render_unscanned_text(result.unscanned_paths, result.unscanned_reasons, opts.verbose)
+            if uns != "" {
+                print_line(uns)
+            }
         } else if fmt == "json" {
-            body := render_json_with_stats(findings, tool_version(), result.files_scanned, result.rules_skipped, result.ignored)
+            body := render_json_with_unscanned(findings, tool_version(), result.files_scanned, result.rules_skipped, result.ignored, result.unscanned_paths, result.unscanned_reasons)
             ok := write_file(opts.json_file, body)
             if !ok {
                 eprint_line("failed to write " ++ opts.json_file)
@@ -451,7 +572,7 @@ emit_reports(result, opts) = {
                 print_line(body)
             }
         } else if fmt == "sarif" {
-            body := render_sarif(findings, tool_version())
+            body := render_sarif_with_unscanned(findings, tool_version(), result.unscanned_paths, result.unscanned_reasons)
             ok := write_file(opts.sarif_file, body)
             if !ok {
                 eprint_line("failed to write " ++ opts.sarif_file)
@@ -533,9 +654,10 @@ emit_github(result, opts) = {
         repo := env_text("GITHUB_REPOSITORY")
         run_id := env_text("GITHUB_RUN_ID")
         safe_repo := if repo_is_safe(repo) { repo } else { "" }
-        scan_line := render_scan_summary(result.files_scanned, result.rules_skipped, result.ignored)
+        scan_line := scan_summary_line(result)
         sarif := if opts.summary_sarif != "" { opts.summary_sarif } else { "" }
-        body := render_github_summary(result.findings, tool_version(), scan_line, opts.fail_on_name, sarif, safe_repo, digits_only(run_id))
+        body mut:= render_github_summary(result.findings, tool_version(), scan_line, opts.fail_on_name, sarif, safe_repo, digits_only(run_id))
+        body = body ++ render_github_unscanned(result.unscanned_paths, result.unscanned_reasons)
         previous := if path_is_file(opts.github_summary) { read_text(opts.github_summary, 0) } else { "" }
         ok := write_file(opts.github_summary, previous ++ body)
         if !ok {
@@ -605,6 +727,8 @@ default_scan_opts(path) = {
         annotation_limit: 10
         fail_on_name: "HIGH"
         summary_sarif: ""
+        file_timeout_ms: 10000
+        verbose: false
     }
 }
 

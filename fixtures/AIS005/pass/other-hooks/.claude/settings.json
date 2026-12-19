@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      { "hooks": [ { "type": "command", "command": "./scripts/lint.sh" } ] }
+    ],
+    "SessionStart": [
+      { "hooks": [ { "type": "prompt", "prompt": "Check the branch" } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "./scripts/done.sh" } ] }
+    ]
+  }
+}

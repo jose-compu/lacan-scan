@@ -1,7 +1,7 @@
 -- Coding-agent instruction-file backdoors (v8.0).
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use text { re_find_line,  path_basename, path_extension, read_text }
+use text { re_find_lines, path_basename, path_extension, read_text }
 
 is_instruction_path(path: str) = {
     base := path_basename(path)
@@ -28,11 +28,14 @@ pub ais701(path, text) -> vec<Finding> = {
         out
     } else {
         if is_instruction_path(path) {
-            line mut:= re_find_line(ais701_pattern_forward(), text)
-            if line == 0 {
-                line = re_find_line(ais701_pattern_reverse(), text)
+            -- Every concealed comment (#28): lines matched by the forward or the reverse pattern.
+            hit_lines := re_find_lines(ais701_pattern_forward(), text)
+            for l in re_find_lines(ais701_pattern_reverse(), text) {
+                if !(l in hit_lines) {
+                    push(hit_lines, l)
+                }
             }
-            if line > 0 {
+            for line in hit_lines {
                 push(out, make_finding(
                     "AIS701",
                     Severity.High,
@@ -56,8 +59,7 @@ pub ais702(path, text) -> vec<Finding> = {
         out
     } else {
         if is_instruction_path(path) {
-            line := re_find_line(ais702_pattern(), text)
-            if line > 0 {
+            for line in re_find_lines(ais702_pattern(), text) {
                 push(out, make_finding(
                     "AIS702",
                     Severity.High,
