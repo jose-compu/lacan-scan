@@ -2,7 +2,7 @@
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
 use detect.mcp { ais006_config_findings }
-use lacan_shim { agent_permission_line, agent_permission_entry }
+use detect.agent_perms { agent_permission_line, agent_permission_entry }
 use detect.pipe_npm { pipe_line_regex_def, npm_lifecycle_hook_line, line_is_pipe_shell_risk }
 use text { re_find_line,  re_is_match, 
     gha_step_item_line, mcp_remote_url_allowed, path_basename, path_extension, read_text,
@@ -57,7 +57,7 @@ ais002_line(path: str, text: str) -> int = {
         hit mut:= 0
         i mut:= 0
         while i < len(lines) && hit == 0 {
-            line := lines[i]
+            line := "{lines[i]}"
             lineno := i + 1
             if !in_jobs {
                 -- Match "jobs:" with optional trailing comment/content (Rust used trim_end + starts_with).

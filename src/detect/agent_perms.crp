@@ -1,0 +1,304 @@
+-- AIS007: agent permission allow-lists that grant code execution (migrated from lacan_shim).
+
+use detect.jsonc { empty_strs,  strip_jsonc, json_array_items, json_get, json_is_obj, json_is_arr, norm_path, in_dir, line_of_substr }
+use text { char_slice, char_find_from }
+
+is_runner(w: str) = {
+    w == "python" || w == "python3" || w == "python2" || w == "node" || w == "deno"
+        || w == "bun" || w == "bunx" || w == "npx" || w == "pnpx" || w == "uvx" || w == "pipx"
+        || w == "bash" || w == "sh" || w == "zsh" || w == "fish" || w == "dash" || w == "ksh"
+        || w == "pwsh" || w == "powershell" || w == "cmd" || w == "ruby" || w == "perl"
+        || w == "php" || w == "lua" || w == "osascript" || w == "eval" || w == "exec"
+        || w == "sudo" || w == "su" || w == "doas"
+}
+
+is_exec_via_options(body: str) = {
+    body == "find" || starts_with(body, "find ")
+        || body == "xargs" || starts_with(body, "xargs ")
+        || body == "env" || starts_with(body, "env ")
+        || body == "man" || starts_with(body, "man ")
+        || body == "awk" || starts_with(body, "awk ")
+        || body == "git ls-remote" || starts_with(body, "git ls-remote ")
+}
+
+is_settings_path(path: str) -> str = {
+    lower := to_lower(norm_path(path))
+    if in_dir(lower, ".claude", "settings.json") || in_dir(lower, ".claude", "settings.local.json") {
+        "claude"
+    } else if in_dir(lower, ".cursor", "cli.json") || in_dir(lower, ".cursor", "cli-config.json") {
+        "cursor"
+    } else if in_dir(lower, ".vscode", "settings.json") {
+        "vscode"
+    } else {
+        ""
+    }
+}
+
+trim_end_char(s: str, target: int) -> str = {
+    cs := chars(s)
+    end mut:= len(cs)
+    while end > 0 && code(cs[end - 1]) == target {
+        end = end - 1
+    }
+    char_slice(cs, 0, end)
+}
+
+trim_start_char(s: str, target: int) -> str = {
+    cs := chars(s)
+    n := len(cs)
+    start mut:= 0
+    while start < n && code(cs[start]) == target {
+        start = start + 1
+    }
+    char_slice(cs, start, n)
+}
+
+split_ws_words(s: str) -> vec<str> = {
+    cs := chars(s)
+    n := len(cs)
+    out := empty_strs()
+    i mut:= 0
+    while i < n {
+        while i < n && (code(cs[i]) == 32 || code(cs[i]) == 9 || code(cs[i]) == 10 || code(cs[i]) == 13) {
+            i = i + 1
+        }
+        start := i
+        while i < n && !(code(cs[i]) == 32 || code(cs[i]) == 9 || code(cs[i]) == 10 || code(cs[i]) == 13) {
+            i = i + 1
+        }
+        if i > start {
+            push(out, char_slice(cs, start, i))
+        }
+    }
+    out
+}
+
+last_path_segment(s: str) -> str = {
+    cs := chars(s)
+    n := len(cs)
+    i mut:= n - 1
+    while i >= 0 {
+        if code(cs[i]) == 47 {
+            return char_slice(cs, i + 1, n)
+        }
+        i = i - 1
+    }
+    "{s}"
+}
+
+command_grants_exec(cmd: str) -> bool = {
+    c := trim(cmd)
+    wild := c == "*" || ends_with(c, ":*") || ends_with(c, " *") || ends_with(c, "*")
+    body := to_lower(trim(trim_end_char(trim_end_char(c, 42), 58)))
+    if body == "" {
+        return true
+    }
+    words := split_ws_words(body)
+    if len(words) == 0 {
+        return true
+    }
+    head_base := last_path_segment(words[0])
+    if is_runner(head_base) && (wild || len(words) == 1) {
+        return true
+    }
+    if wild {
+        if is_exec_via_options(body) {
+            return true
+        }
+        if contains(body, " -c") && is_runner(head_base) {
+            return true
+        }
+    }
+    false
+}
+
+allow_entry_grants_exec(entry: str) -> bool = {
+    e := trim(entry)
+    el := to_lower(e)
+    if e == "*" || el == "bash" || el == "shell" {
+        return true
+    }
+    if starts_with(e, "Bash(") && ends_with(e, ")") {
+        cs := chars(e)
+        return command_grants_exec(char_slice(cs, 5, len(cs) - 1))
+    }
+    if starts_with(e, "Shell(") && ends_with(e, ")") {
+        cs := chars(e)
+        return command_grants_exec(char_slice(cs, 6, len(cs) - 1))
+    }
+    false
+}
+
+is_word_char_cp(u: int) = {
+    (u >= 48 && u <= 57) || (u >= 65 && u <= 90) || (u >= 97 && u <= 122) || u == 45 || u == 95
+}
+
+first_word_token(s: str) -> str = {
+    cs := chars(s)
+    n := len(cs)
+    i mut:= 0
+    while i < n && !is_word_char_cp(code(cs[i])) {
+        i = i + 1
+    }
+    start := i
+    while i < n && is_word_char_cp(code(cs[i])) {
+        i = i + 1
+    }
+    char_slice(cs, start, i)
+}
+
+vscode_key_grants_exec(key: str) -> bool = {
+    k := trim(key)
+    if starts_with(k, "/") {
+        cs := chars(k)
+        rest := char_slice(cs, 1, len(cs))
+        -- rsplit_once('/')
+        rcs := chars(rest)
+        last_slash mut:= -1
+        j mut:= len(rcs) - 1
+        while j >= 0 && last_slash < 0 {
+            if code(rcs[j]) == 47 {
+                last_slash = j
+            }
+            j = j - 1
+        }
+        re_body := if last_slash >= 0 { char_slice(rcs, 0, last_slash) } else { rest }
+        r := trim_end_char(trim_start_char(re_body, 94), 36)
+        if r == ".*" || r == ".+" || r == "" || r == "[\\s\\S]*" {
+            return true
+        }
+        head := first_word_token(r)
+        return is_runner(head) && (contains(r, ".*") || contains(r, ".+"))
+    }
+    k == "*" || command_grants_exec(k)
+}
+
+json_is_true_bool(v: json) -> bool = match as_bool(v) {
+    some(b) -> b
+    none -> false
+}
+
+json_str_or_empty(v: json) -> str = match as_str(v) {
+    some(s) -> s
+    none -> ""
+}
+
+agent_findings(path: str, text: str) -> vec<str> = {
+    out := new()
+    kind := is_settings_path(path)
+    if kind == "" {
+        return out
+    }
+    if kind == "vscode" && !contains(text, "chat.tools") {
+        return out
+    }
+    cleaned := strip_jsonc(text)
+    match parse_json(cleaned) {
+        none -> out
+        some(v) -> {
+            if kind == "claude" || kind == "cursor" {
+                match json_get(v, "permissions") {
+                    some(perms) -> match json_get(perms, "allow") {
+                        some(arr) -> {
+                            if json_is_arr(arr) {
+                                items := json_array_items(to_json(arr))
+                                i mut:= 0
+                                while i < len(items) {
+                                    match parse_json(items[i]) {
+                                        some(elem) -> match as_str(elem) {
+                                            some(entry) -> {
+                                                if allow_entry_grants_exec(entry) {
+                                                    push(out, entry)
+                                                }
+                                            }
+                                            none -> {}
+                                        }
+                                        none -> {}
+                                    }
+                                    i = i + 1
+                                }
+                            }
+                        }
+                        none -> {}
+                    }
+                    none -> {}
+                }
+            } else {
+                match json_get(v, "chat.tools.autoApprove") {
+                    some(aa) -> {
+                        if json_is_true_bool(aa) {
+                            push(out, "chat.tools.autoApprove")
+                        }
+                    }
+                    none -> {}
+                }
+                match json_get(v, "chat.tools.terminal.autoApprove") {
+                    some(term) -> {
+                        if json_is_obj(term) {
+                            ks := keys(term)
+                            i mut:= 0
+                            while i < len(ks) {
+                                k := ks[i]
+                                match json_get(term, k) {
+                                    some(val) -> {
+                                        approved := match as_bool(val) {
+                                            some(b) -> b
+                                            none -> if json_is_obj(val) {
+                                                match json_get(val, "approve") {
+                                                    some(ap) -> json_is_true_bool(ap)
+                                                    none -> false
+                                                }
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        if approved && vscode_key_grants_exec(k) {
+                                            push(out, k)
+                                        }
+                                    }
+                                    none -> {}
+                                }
+                                i = i + 1
+                            }
+                        }
+                    }
+                    none -> {}
+                }
+            }
+            out
+        }
+    }
+}
+
+pub agent_permission_entry(path: str, text: str) -> str = {
+    fs := agent_findings(path, text)
+    if len(fs) == 0 {
+        ""
+    } else {
+        fs[0]
+    }
+}
+
+pub agent_permission_line(path: str, text: str) -> int = {
+    entry := agent_permission_entry(path, text)
+    if entry == "" {
+        return 0
+    }
+    quoted := "\"" ++ json_escape(entry) ++ "\""
+    qpos := char_find_from(text, quoted, 0)
+    if qpos >= 0 {
+        line_of_substr(text, quoted)
+    } else {
+        line_of_substr(text, entry)
+    }
+}
+
+test "agent_perms: allow entries and vscode keys" = {
+    assert_eq(allow_entry_grants_exec("Bash(python3:*)"), true)
+    assert_eq(allow_entry_grants_exec("Bash(git status)"), false)
+    assert_eq(allow_entry_grants_exec("Bash(find:*)"), true)
+    assert_eq(allow_entry_grants_exec("Shell(*)"), true)
+    assert_eq(vscode_key_grants_exec("/^python3.*/"), true)
+    assert_eq(vscode_key_grants_exec("git status"), false)
+    assert_eq(agent_permission_entry("README.md", "Bash(python3:*)"), "")
+}

@@ -3,7 +3,6 @@
 
 mod artifacts;
 mod flow;
-mod agent_perms;
 mod endpoint;
 mod approval;
 mod ci_takeover;
@@ -11,7 +10,6 @@ mod tool_poison;
 mod model_load;
 mod prompt;
 mod sarif;
-pub use agent_perms::{agent_permission_entry, agent_permission_line};
 pub use endpoint::{endpoint_detail, endpoint_line};
 pub use approval::{approval_detail, approval_line};
 pub use ci_takeover::{ci_detail, ci_line};
