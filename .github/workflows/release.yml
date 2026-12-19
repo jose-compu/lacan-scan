@@ -111,9 +111,11 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 12.3.1
+            ## 12.3.2
 
             Maintenance patch with no change in findings. Built with Crisp 1.16.0 (MSRV 1.88).
+
+- Migrated `agent_perms` (AIS007), `approval` (AIS1001-AIS1003), `endpoint` (AIS901-AIS903), `tool_poison` (AIS801-AIS803), `discover`, `re_find_line`, and `find_invisible_line` from the Rust shim to Crisp (-2,217 lines of Rust, 13 extern functions dropped, `walkdir` dependency removed).
 
             - **More of the scanner in Crisp (-1,090 lines of Rust).** Migrated the AIS008 pipe-to-shell risk filter and regex-definition check (`pipe_risk.rs`, `pipe_line_regex_def`), the AIS004 npm lifecycle hook check (`npm.rs`), and the AIS503/AIS505/AIS506 GPU and inference infrastructure detectors (`gpu_infra.rs`) from `crates/lacan_shim` to Crisp (`src/detect/pipe_npm.crp`, `src/detect/gpu.crp`). The Rust shim dropped from 6,502 to 5,412 lines.
             - **Byte-for-byte identical output.** Rule ids, severities, messages, line numbers, exit codes, SARIF fingerprints, and CLI/JSON/SARIF/JUnit reports are identical to v12.3.0 across all 868 corpus reports.
@@ -133,7 +135,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.3.1"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.3.2"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:
