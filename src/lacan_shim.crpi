@@ -15,8 +15,6 @@ extern rust lacan_shim {
     prompt_sink_line(path: str, text: str) -> int
     hf_unpinned_from_pretrained_lines(path: str, text: str) -> vec<int>
     hf_trust_remote_code_lines(path: str, text: str) -> vec<int>
-    endpoint_line(rule: str, path: str, text: str) -> int
-    endpoint_detail(rule: str, path: str, text: str) -> str
     ci_line(rule: str, path: str, text: str) -> int
     ci_detail(rule: str, path: str, text: str) -> str
     tool_conceal_line(path: str, text: str) -> int

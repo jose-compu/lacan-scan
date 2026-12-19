@@ -7,7 +7,7 @@
 -- outside the known model providers, or of a proxy / TLS-off setting.
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
-use lacan_shim { endpoint_line, endpoint_detail }
+use detect.endpoint_det { endpoint_line, endpoint_detail }
 use text { read_text }
 
 one_finding(id, severity, path, text, message) -> vec<Finding> = {
