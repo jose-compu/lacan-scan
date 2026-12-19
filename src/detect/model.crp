@@ -2,12 +2,8 @@
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
 use detect.inject { ais106 }
-use lacan_shim {
-    re_find_line, safetensors_header_issue, safetensors_diff_issue,
-    gguf_header_issue, gguf_chat_templates, model_format_issue,
-    hf_unpinned_from_pretrained_lines, hf_trust_remote_code_lines
-}
-use text { ngram_count, path_extension, file_len }
+use lacan_shim { safetensors_header_issue, safetensors_diff_issue, gguf_header_issue, gguf_chat_templates, model_format_issue, hf_unpinned_from_pretrained_lines, hf_trust_remote_code_lines }
+use text { re_find_line,  ngram_count, path_extension, file_len }
 
 pub ais202(path: str, text: str) -> vec<Finding> = {
     out := new()

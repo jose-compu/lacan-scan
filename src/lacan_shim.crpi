@@ -1,10 +1,6 @@
 -- Sidecar extern rust decls for lacan_shim (Crisp #116 / #168 json).
 
 extern rust lacan_shim {
-    discover(root: str, excludes: vec<str>) -> vec<str>
-    re_find_line(pattern: str, text: str) -> int
-    find_invisible_line(text: str) -> int
-    find_invisible_line_in(path: str, text: str) -> int
     decode_hidden_payloads(text: str) -> vec<str>
     sarif_fingerprints(ids: vec<str>, files: vec<str>, lines: vec<int>) -> vec<str>
     git_changed_files(root: str, base: str) -> vec<str>

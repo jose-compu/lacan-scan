@@ -710,3 +710,5 @@ pub pipe_line_doc_installer(line: str) -> bool = {
 }
 
 pub re_is_match(pattern: str, text: str) -> bool = is_match(regex(pattern), text)
+
+pub re_find_line(pattern: str, text: str) -> int = match_line(regex(pattern), text)

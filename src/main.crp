@@ -4,7 +4,7 @@ use finding {
     Finding, Severity, parse_severity, count_failing, count_exit_failing, concat_findings, make_finding,
     severity_name, severity_rank
 }
-use walk { list_files, classify, FileClass }
+use walk { default_excludes, classify, FileClass }
 use detect.agent { scan_agent }
 use detect.instruct { scan_instruct }
 use detect.tooldef { scan_tooldef }
@@ -309,6 +309,81 @@ type ScanResult = {
     rules_skipped: int
     ignored: int
 }
+
+is_non_symlink_file(path: str) = match file_info(path) {
+    some(info) -> info.is_file && !info.is_symlink
+    none -> false
+}
+
+is_non_symlink_dir(path: str) = match file_info(path) {
+    some(info) -> info.is_dir && !info.is_symlink
+    none -> false
+}
+
+join_path(root: str, sub: str) = {
+    if ends_with(root, "/") {
+        root ++ sub
+    } else {
+        root ++ "/" ++ sub
+    }
+}
+
+sort_str_vec(xs: vec<str>) -> vec<str> = {
+    out := new()
+    n := len(xs)
+    i mut:= 0
+    while i < n {
+        push(out, xs[i])
+        i = i + 1
+    }
+    -- Insertion sort (typical .git additions are 0..5 items on an already-sorted vec).
+    j mut:= 1
+    while j < n {
+        key := out[j]
+        k mut:= j - 1
+        while k >= 0 && out[k] > key {
+            out[k + 1] = out[k]
+            k = k - 1
+        }
+        out[k + 1] = key
+        j = j + 1
+    }
+    out
+}
+
+discover(root: str, excludes: vec<str>) -> vec<str> = {
+    if is_non_symlink_file(root) {
+        one := new()
+        push(one, root)
+        one
+    } else {
+        ex := new()
+        i mut:= 0
+        while i < len(excludes) {
+            push(ex, excludes[i])
+            i = i + 1
+        }
+        push(ex, ".git")
+        out := walk_excluding(root, ex)
+        git_cfg := join_path(root, ".git/config")
+        if is_non_symlink_file(git_cfg) {
+            push(out, git_cfg)
+        }
+        git_hooks := join_path(root, ".git/hooks")
+        if is_non_symlink_dir(git_hooks) {
+            empty := new()
+            hooks := walk_excluding(git_hooks, empty)
+            h mut:= 0
+            while h < len(hooks) {
+                push(out, hooks[h])
+                h = h + 1
+            }
+        }
+        sort_str_vec(out)
+    }
+}
+
+list_files(root) = discover(root, default_excludes())
 
 scan_path(opts) -> vec<Finding> = scan_path_with_stats(opts).findings
 
