@@ -1,0 +1,1309 @@
+-- AIS010, AIS011, AIS013, AIS012, AIS002 (run form): CI takeover.
+-- Migrated from crates/lacan_shim/src/ci_takeover.rs.
+
+use text { char_slice, re_is_match }
+
+pub type CiHit = {
+    hit_line: int
+    hit_detail: str
+}
+
+type LineList = {
+    nums: vec<int>
+    texts: vec<str>
+}
+
+type KeyVal = {
+    ok: bool
+    key: str
+    val: str
+}
+
+type OptStr = {
+    ok: bool
+    val: str
+}
+
+type YamlTree = {
+    parents: vec<int>
+    keys: vec<str>
+    items: vec<bool>
+    values: vec<str>
+    lines: vec<int>
+    block_starts: vec<int>
+    block_counts: vec<int>
+    blk_lines: vec<int>
+    blk_texts: vec<str>
+}
+
+no_hit() -> CiHit = CiHit { hit_line: 0, hit_detail: "" }
+
+new_int_vec() -> vec<int> = new()
+new_str_vec() -> vec<str> = new()
+empty_lines() -> LineList = LineList { nums: new_int_vec(), texts: new_str_vec() }
+
+norm(path: str) -> str = to_lower(replace(path, "\\", "/"))
+
+test_or_docs_path(lower: str) -> bool = {
+    p := "/{lower}"
+    contains(p, "/test/")
+        || contains(p, "/tests/")
+        || contains(p, "/__tests__/")
+        || contains(p, "/testdata/")
+        || contains(p, "/example/")
+        || contains(p, "/examples/")
+        || contains(p, "/sample/")
+        || contains(p, "/samples/")
+        || contains(p, "/docs/")
+        || contains(p, "/doc/")
+}
+
+base_of(p: str) -> str = {
+    cs := chars(p)
+    n := len(cs)
+    i mut:= n - 1
+    while i >= 0 {
+        if code(cs[i]) == 47 {
+            return char_slice(cs, i + 1, n)
+        }
+        i = i - 1
+    }
+    p
+}
+
+ext_of(base: str) -> str = {
+    cs := chars(base)
+    n := len(cs)
+    i mut:= n - 1
+    while i >= 0 {
+        if code(cs[i]) == 46 {
+            return char_slice(cs, i + 1, n)
+        }
+        i = i - 1
+    }
+    ""
+}
+
+yaml_ext(ext: str) -> bool = ext == "yml" || ext == "yaml"
+
+github_workflow(p: str) -> bool = {
+    base := base_of(p)
+    ext := ext_of(base)
+    (contains(p, ".github/workflows/") && yaml_ext(ext))
+        || (contains(p, ".github/actions/") && (base == "action.yml" || base == "action.yaml"))
+}
+
+ci_file(path: str) -> bool = {
+    p := norm(path)
+    if test_or_docs_path(p) {
+        return false
+    }
+    base := base_of(p)
+    ext := ext_of(base)
+    github_workflow(p)
+        || base == ".gitlab-ci.yml"
+        || base == "jenkinsfile"
+        || base == "bitbucket-pipelines.yml"
+        || base == "azure-pipelines.yml"
+        || base == "azure-pipelines.yaml"
+        || (contains(p, ".circleci/") && yaml_ext(ext))
+        || (contains(p, ".buildkite/") && yaml_ext(ext))
+}
+
+automation_file(path: str) -> bool = {
+    p := norm(path)
+    if test_or_docs_path(p) {
+        return false
+    }
+    if ci_file(path) {
+        return true
+    }
+    base := base_of(p)
+    ext := ext_of(base)
+    in_script_dir := starts_with(p, "scripts/") || contains(p, "/scripts/") || contains(p, ".github/")
+    ext == "sh" || ext == "bash" || ext == "zsh" || ext == "ps1" || ext == "mk"
+        || base == "makefile" || base == "justfile" || base == "taskfile.yml"
+        || (in_script_dir && (ext == "js" || ext == "mjs" || ext == "cjs" || ext == "ts" || ext == "py"))
+}
+
+comment_line(line: str) -> bool = {
+    t := trim_start_ws(line)
+    starts_with(t, "#") || starts_with(t, "//") || starts_with(t, "<!--")
+}
+
+is_word_cp(u: int) -> bool = {
+    (u >= 48 && u <= 57) || (u >= 65 && u <= 90) || (u >= 97 && u <= 122) || u == 95
+}
+
+is_ws_cp(u: int) -> bool = u == 32 || u == 9 || u == 10 || u == 13
+
+trim_start_ws(s: str) -> str = {
+    cs := chars(s)
+    n := len(cs)
+    i mut:= 0
+    while i < n && is_ws_cp(code(cs[i])) {
+        i = i + 1
+    }
+    char_slice(cs, i, n)
+}
+
+trim_end_ws(s: str) -> str = {
+    cs := chars(s)
+    i mut:= len(cs)
+    while i > 0 && is_ws_cp(code(cs[i - 1])) {
+        i = i - 1
+    }
+    char_slice(cs, 0, i)
+}
+
+
+-- Join backslash-continued lines; keep the 1-based first line number.
+logical_lines(text: str) -> LineList = {
+    nums := new()
+    texts := new()
+    raw_lines := lines(text)
+    n := len(raw_lines)
+    has_cur mut:= false
+    cur_line mut:= 0
+    cur_text mut:= ""
+    i mut:= 0
+    while i < n {
+        raw_i := raw_lines[i]
+        line := trim_end_ws(raw_i)
+        if !has_cur && comment_line(line) {
+            i = i + 1
+            continue
+        }
+        cont := ends_with(line, "\\") && !ends_with(line, "\\\\")
+        body := if cont {
+            cs := chars(line)
+            char_slice(cs, 0, len(cs) - 1)
+        } else {
+            line
+        }
+        if has_cur {
+            cur_text = "{cur_text} " ++ trim_start_ws(body)
+        } else {
+            has_cur = true
+            cur_line = i + 1
+            cur_text = body
+        }
+        if !cont && has_cur {
+            push(nums, cur_line)
+            push(texts, "{cur_text}")
+            cur_text = ""
+            has_cur = false
+        }
+        i = i + 1
+    }
+    if has_cur {
+        push(nums, cur_line)
+        push(texts, cur_text)
+    }
+    LineList { nums: nums, texts: texts }
+}
+
+first_hit(nums: vec<int>, details: vec<str>) -> CiHit = {
+    n := len(nums)
+    if n == 0 {
+        return no_hit()
+    }
+    best_line mut:= nums[0]
+    best_detail mut:= details[0]
+    i mut:= 1
+    while i < n {
+        if nums[i] < best_line {
+            best_line = nums[i]
+            best_detail = details[i]
+        }
+        i = i + 1
+    }
+    CiHit { hit_line: best_line, hit_detail: best_detail }
+}
+
+-- ---------------------------------------------------------------- AIS010
+
+api_write(line: str) -> bool = {
+    re_is_match("(?i)(?:-X|--method|--request)\\s*=?\\s*['\"]?(?:DELETE|PUT|PATCH|POST)\\b", line)
+        || re_is_match("\\bgh\\s+api\\b.*?\\s(?:-f|-F|--field|--raw-field|--input)[\\s=]", line)
+        || re_is_match("\\bcurl\\b.*?\\s(?:-d|--data|--data-raw|--data-binary|--json)[\\s=]", line)
+}
+
+near_match(raw_lines: vec<str>, i: int, pattern: str, span: int) -> bool = {
+    lo := if i > span { i - span } else { 0 }
+    hi := if i + span + 1 < len(raw_lines) { i + span + 1 } else { len(raw_lines) }
+    k mut:= lo
+    while k < hi {
+        lk := raw_lines[k]
+        if !comment_line(lk) && re_is_match(pattern, lk) {
+            return true
+        }
+        k = k + 1
+    }
+    false
+}
+
+find_word_index(hay: str, word: str) -> int = {
+    hcs := chars(hay)
+    wcs := chars(word)
+    hn := len(hcs)
+    wn := len(wcs)
+    if wn == 0 || wn > hn {
+        return -1
+    }
+    i mut:= 0
+    while i + wn <= hn {
+        left_ok := i == 0 || !is_word_cp(code(hcs[i - 1]))
+        right_ok := i + wn == hn || !is_word_cp(code(hcs[i + wn]))
+        if left_ok && right_ok {
+            matched mut:= true
+            j mut:= 0
+            while j < wn {
+                if code(hcs[i + j]) != code(wcs[j]) {
+                    matched = false
+                    break
+                }
+                j = j + 1
+            }
+            if matched {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    -1
+}
+
+find_octokit_protection(line: str) -> str = {
+    methods := [
+        "updateBranchProtection",
+        "deleteBranchProtection",
+        "deleteAdminBranchProtection",
+        "deletePullRequestReviewProtection",
+        "updatePullRequestReviewProtection",
+        "removeStatusCheckProtection",
+        "updateRepoRuleset",
+        "deleteRepoRuleset",
+        "updateOrgRuleset",
+        "deleteOrgRuleset"
+    ]
+    best_idx mut:= -1
+    best_name mut:= ""
+    i mut:= 0
+    n := len(methods)
+    while i < n {
+        mname := methods[i]
+        idx := find_word_index(line, mname)
+        if idx >= 0 && (best_idx < 0 || idx < best_idx) {
+            best_idx = idx
+            best_name = methods[i]
+        }
+        i = i + 1
+    }
+    best_name
+}
+
+review_bypass_hit(text: str) -> CiHit = {
+    hit_lines := new()
+    hit_details := new()
+    ll := logical_lines(text)
+    n := len(ll.nums)
+    p_approve := "\\bgh\\s+pr\\s+review\\b.*?(?:--approve\\b|\\s-a(?:\\s|$))"
+    p_admin := "\\bgh\\s+pr\\s+merge\\b.*?--admin\\b"
+    p_prot := "branches/(?:\\$\\x7B\\x7B[^\\x7D]*\\x7D\\x7D|\\$\\x7B[^\\x7D]*\\x7D|[^\\s'\"/])+/protection\\b|/rulesets(?:/|\\b)"
+    p_co_write := "(?:^|[^-=>])>>?\\s*['\"]?[^\\s'\";|&]*CODEOWNERS\\b|\\btee\\b[^|;&]*CODEOWNERS\\b|\\bsed\\s+(?:-[a-zA-Z]*i\\b|--in-place)[^|;&]*CODEOWNERS\\b|\\b(?:git\\s+)?rm\\s+(?:-[a-zA-Z]+\\s+)*['\"]?[^\\s'\";|&]*CODEOWNERS\\b|\\b(?:mv|cp|install|ln)\\s[^|;&]*\\s['\"]?[^\\s'\";|&]*CODEOWNERS['\"]?\\s*(?:$|[|;&)])|\\btruncate\\b[^|;&]*CODEOWNERS\\b|\\b(?:writeFile|writeFileSync|appendFile|appendFileSync)\\s*\\([^)]*CODEOWNERS"
+    p_co_api := "contents/(?:\\.github/|docs/)?CODEOWNERS\\b"
+    i mut:= 0
+    while i < n {
+        num := ll.nums[i]
+        line := ll.texts[i]
+        if re_is_match(p_approve, line) {
+            push(hit_lines, num)
+            push(hit_details, "gh pr review --approve approves a pull request with no human review")
+        } else if re_is_match(p_admin, line) {
+            push(hit_lines, num)
+            push(hit_details, "gh pr merge --admin merges past branch protection")
+        } else if re_is_match(p_prot, line) && api_write(line) {
+            push(hit_lines, num)
+            push(hit_details, "API call changes or removes branch protection or a ruleset")
+        } else {
+            octo := find_octokit_protection(line)
+            if octo != "" {
+                push(hit_lines, num)
+                push(hit_details, "{octo} changes or removes branch protection")
+            } else if re_is_match(p_co_write, line) || (re_is_match(p_co_api, line) && api_write(line)) {
+                push(hit_lines, num)
+                push(hit_details, "automation rewrites or deletes CODEOWNERS")
+            }
+        }
+        i = i + 1
+    }
+    raw_lines := lines(text)
+    rn := len(raw_lines)
+    p_review_api := "\\b(?:createReview|submitReview|addPullRequestReview|submitPullRequestReview)\\b|pulls/[^\\s'/]+/reviews\\b"
+    p_contents := "\\b(?:createOrUpdateFileContents|deleteFile)\\b"
+    j mut:= 0
+    while j < rn {
+        l := raw_lines[j]
+        if !comment_line(l) {
+            if re_is_match(p_review_api, l) && near_match(raw_lines, j, "\\bAPPROVE\\b", 8) {
+                push(hit_lines, j + 1)
+                push(hit_details, "API call submits an APPROVE review from automation")
+            } else if re_is_match(p_contents, l) && near_match(raw_lines, j, "CODEOWNERS", 8) {
+                push(hit_lines, j + 1)
+                push(hit_details, "automation rewrites or deletes CODEOWNERS")
+            }
+        }
+        j = j + 1
+    }
+    first_hit(hit_lines, hit_details)
+}
+
+-- ---------------------------------------------------------------- AIS011
+
+is_runner_prefix_cp(u: int) -> bool = {
+    is_ws_cp(u) || u == 59 || u == 38 || u == 124 || u == 40 || u == 47
+}
+
+-- Match (?:^|[\s;&|(/])config\.(?:sh|cmd)\b(.*)$ and return the trailing rest.
+runner_config_rest(line: str) -> OptStr = {
+    cs := chars(line)
+    n := len(cs)
+    i mut:= 0
+    while i + 9 <= n {
+        if (i == 0 || is_runner_prefix_cp(code(cs[i - 1]))) && char_slice(cs, i, i + 7) == "config." {
+            if i + 9 <= n && char_slice(cs, i + 7, i + 9) == "sh" && (i + 9 == n || !is_word_cp(code(cs[i + 9]))) {
+                return OptStr { ok: true, val: char_slice(cs, i + 9, n) }
+            }
+            if i + 10 <= n && char_slice(cs, i + 7, i + 10) == "cmd" && (i + 10 == n || !is_word_cp(code(cs[i + 10]))) {
+                return OptStr { ok: true, val: char_slice(cs, i + 10, n) }
+            }
+        }
+        i = i + 1
+    }
+    OptStr { ok: false, val: "" }
+}
+
+runner_hit(text: str) -> CiHit = {
+    ll := logical_lines(text)
+    n := len(ll.nums)
+    i mut:= 0
+    while i < n {
+        num := ll.nums[i]
+        line := ll.texts[i]
+        rconf := runner_config_rest(line)
+        if rconf.ok {
+            rest := rconf.val
+            if !re_is_match("^\\s*remove\\b", rest)
+                && re_is_match("(?:^|\\s)--url\\b", rest)
+                && re_is_match("(?:^|\\s)--token\\b", rest)
+                && !re_is_match("(?:^|\\s)--ephemeral\\b", rest)
+            {
+                return CiHit {
+                    hit_line: num,
+                    hit_detail: "self-hosted runner registered without --ephemeral, so it outlives the job",
+                }
+            }
+        } else {
+            if re_is_match("\\bsvc\\.(?:sh|cmd)\\s+(?:install|start)\\b", line) {
+                return CiHit {
+                    hit_line: num,
+                    hit_detail: "self-hosted runner installed as a service that survives the job",
+                }
+            } else if re_is_match("\\bgitlab-runner\\s+(?:register|install)\\b", line) {
+                return CiHit {
+                    hit_line: num,
+                    hit_detail: "CI job registers a GitLab runner that outlives the job",
+                }
+            }
+        }
+        i = i + 1
+    }
+    no_hit()
+}
+
+-- ---------------------------------------------------------------- YAML parser (flat arena)
+
+strip_inline_comment(v: str) -> str = {
+    cs := chars(v)
+    n := len(cs)
+    sq mut:= false
+    dq mut:= false
+    i mut:= 0
+    while i < n {
+        u := code(cs[i])
+        if u == 39 && !dq {
+            sq = !sq
+        } else if u == 34 && !sq {
+            dq = !dq
+        } else if u == 35 && !sq && !dq && (i == 0 || code(cs[i - 1]) == 32 || code(cs[i - 1]) == 9) {
+            return trim_end_ws(char_slice(cs, 0, i))
+        }
+        i = i + 1
+    }
+    trim_end_ws(v)
+}
+
+unquote(v: str) -> str = {
+    t := trim(v)
+    cs := chars(t)
+    n := len(cs)
+    if n >= 2 && ((code(cs[0]) == 34 && code(cs[n - 1]) == 34) || (code(cs[0]) == 39 && code(cs[n - 1]) == 39)) {
+        char_slice(cs, 1, n - 1)
+    } else {
+        t
+    }
+}
+
+indent_of(s: str) -> int = {
+    cs := chars(s)
+    n := len(cs)
+    i mut:= 0
+    while i < n && code(cs[i]) == 32 {
+        i = i + 1
+    }
+    i
+}
+
+-- Match ^((?:"[^"]*"|'[^']*'|[^\s:#'"\[{][^:#]*?))\s*:(?:\s+(.*)|\s*)$
+parse_yaml_key(tok: str) -> KeyVal = {
+    cs := chars(tok)
+    n := len(cs)
+    if n == 0 {
+        return KeyVal { ok: false, key: "", val: "" }
+    }
+    u0 := code(cs[0])
+    key_raw mut:= ""
+    colon_pos mut:= -1
+    if u0 == 34 || u0 == 39 {
+        j mut:= 1
+        while j < n && code(cs[j]) != u0 {
+            j = j + 1
+        }
+        if j >= n {
+            return KeyVal { ok: false, key: "", val: "" }
+        }
+        key_raw = char_slice(cs, 0, j + 1)
+        k mut:= j + 1
+        while k < n && is_ws_cp(code(cs[k])) {
+            k = k + 1
+        }
+        if k < n && code(cs[k]) == 58 {
+            colon_pos = k
+        }
+    } else {
+        if is_ws_cp(u0) || u0 == 58 || u0 == 35 || u0 == 91 || u0 == 123 {
+            return KeyVal { ok: false, key: "", val: "" }
+        }
+        j mut:= 1
+        while j < n && code(cs[j]) != 58 && code(cs[j]) != 35 {
+            j = j + 1
+        }
+        if j < n && code(cs[j]) == 58 {
+            key_raw = trim_end_ws(char_slice(cs, 0, j))
+            colon_pos = j
+        }
+    }
+    if colon_pos < 0 || key_raw == "" {
+        return KeyVal { ok: false, key: "", val: "" }
+    }
+    after := colon_pos + 1
+    if after == n {
+        return KeyVal { ok: true, key: unquote(key_raw), val: "" }
+    }
+    if !is_ws_cp(code(cs[after])) {
+        return KeyVal { ok: false, key: "", val: "" }
+    }
+    vstart mut:= after
+    while vstart < n && is_ws_cp(code(cs[vstart])) {
+        vstart = vstart + 1
+    }
+    if vstart >= n {
+        KeyVal { ok: true, key: unquote(key_raw), val: "" }
+    } else {
+        KeyVal { ok: true, key: unquote(key_raw), val: strip_inline_comment(char_slice(cs, vstart, n)) }
+    }
+}
+
+parse_yaml(text: str) -> YamlTree = {
+    raw_lines := lines(text)
+    rn := len(raw_lines)
+    parents := [-1]
+    keys := [""]
+    items := [false]
+    values := [""]
+    nlines := [0]
+    block_starts := [0]
+    block_counts := [0]
+    blk_lines := new()
+    blk_texts := new()
+    st_ind := [-1]
+    st_open := [false]
+    st_node := [0]
+    st_len mut:= 1
+    i mut:= 0
+    while i < rn {
+        raw := raw_lines[i]
+        t := trim(raw)
+        if t == "" || starts_with(t, "#") || t == "---" {
+            i = i + 1
+            continue
+        }
+        ind := indent_of(raw)
+        rcs := chars(raw)
+        rest mut:= char_slice(rcs, ind, len(rcs))
+        col mut:= ind
+        tok_ind := new()
+        tok_txt := new()
+        while rest == "-" || starts_with(rest, "- ") {
+            push(tok_ind, col)
+            push(tok_txt, "-")
+            rest_cs := chars(rest)
+            rlen := len(rest_cs)
+            k mut:= 1
+            while k < rlen && code(rest_cs[k]) == 32 {
+                k = k + 1
+            }
+            col = col + k
+            rest = char_slice(rest_cs, k, rlen)
+        }
+        if rest != "" {
+            push(tok_ind, col)
+            push(tok_txt, rest)
+        }
+        next mut:= i + 1
+        ti mut:= 0
+        tn := len(tok_txt)
+        while ti < tn {
+            t_ind := tok_ind[ti]
+            t_txt := tok_txt[ti]
+            is_item := t_txt == "-"
+            while st_len > 1 {
+                top := st_len - 1
+                s_ind := st_ind[top]
+                s_open := st_open[top]
+                keep := s_ind < t_ind || (is_item && s_open && s_ind == t_ind)
+                if keep {
+                    break
+                }
+                st_len = st_len - 1
+            }
+            parent_idx := st_node[st_len - 1]
+            node_key mut:= ""
+            node_val mut:= ""
+            b_start := len(blk_lines)
+            b_count mut:= 0
+            if !is_item {
+                kv := parse_yaml_key(t_txt)
+                if kv.ok {
+                    node_key = kv.key
+                    if starts_with(kv.val, "|") || starts_with(kv.val, ">") {
+                        j mut:= i + 1
+                        while j < rn {
+                            l := raw_lines[j]
+                            if trim(l) != "" && indent_of(l) <= t_ind {
+                                break
+                            }
+                            push(blk_lines, j + 1)
+                            push(blk_texts, trim(l))
+                            b_count = b_count + 1
+                            j = j + 1
+                        }
+                        next = j
+                    } else {
+                        node_val = unquote(kv.val)
+                    }
+                } else {
+                    node_val = unquote(strip_inline_comment(t_txt))
+                }
+            }
+            open := !is_item && node_val == "" && b_count == 0
+            new_idx := len(parents)
+            push(parents, parent_idx)
+            push(keys, node_key)
+            push(items, is_item)
+            push(values, node_val)
+            push(nlines, i + 1)
+            push(block_starts, b_start)
+            push(block_counts, b_count)
+            if st_len < len(st_ind) {
+                st_ind[st_len] = t_ind
+                st_open[st_len] = open
+                st_node[st_len] = new_idx
+            } else {
+                push(st_ind, t_ind)
+                push(st_open, open)
+                push(st_node, new_idx)
+            }
+            st_len = st_len + 1
+            ti = ti + 1
+        }
+        i = next
+    }
+    YamlTree {
+        parents: parents,
+        keys: keys,
+        items: items,
+        values: values,
+        lines: nlines,
+        block_starts: block_starts,
+        block_counts: block_counts,
+        blk_lines: blk_lines,
+        blk_texts: blk_texts,
+    }
+}
+
+yaml_get(parents: vec<int>, items: vec<bool>, keys: vec<str>, parent: int, key: str) -> int = {
+    n := len(parents)
+    i mut:= 0
+    while i < n {
+        if parents[i] == parent && !items[i] && keys[i] == key {
+            return i
+        }
+        i = i + 1
+    }
+    -1
+}
+
+yaml_step_run_lines(
+    parents: vec<int>, items: vec<bool>, keys: vec<str>, values: vec<str>,
+    nlines: vec<int>, bstarts: vec<int>, bcounts: vec<int>,
+    blines: vec<int>, btexts: vec<str>, step: int
+) -> LineList = {
+    r := yaml_get(parents, items, keys, step, "run")
+    if r < 0 {
+        return empty_lines()
+    }
+    bc := bcounts[r]
+    if bc > 0 {
+        bs := bstarts[r]
+        parts := new()
+        k mut:= 0
+        while k < bc {
+            push(parts, btexts[bs + k] ++ "\n")
+            k = k + 1
+        }
+        first := blines[bs]
+        ll := logical_lines(join(parts, ""))
+        out_nums := new()
+        j mut:= 0
+        while j < len(ll.nums) {
+            push(out_nums, first + ll.nums[j] - 1)
+            j = j + 1
+        }
+        return LineList { nums: out_nums, texts: ll.texts }
+    }
+    if values[r] != "" {
+        return LineList { nums: [nlines[r]], texts: [values[r]] }
+    }
+    empty_lines()
+}
+
+-- ---------------------------------------------------------------- AIS013
+
+is_security_action(uses_val: str) -> bool = {
+    low := to_lower(uses_val)
+    xs := split(low, "@")
+    u := if len(xs) > 0 { xs[0] } else { "" }
+    starts_with(u, "github/codeql-action/analyze")
+        || starts_with(u, "aquasecurity/trivy-action")
+        || starts_with(u, "aquasecurity/tfsec-action")
+        || starts_with(u, "snyk/actions")
+        || starts_with(u, "anchore/scan-action")
+        || starts_with(u, "returntocorp/semgrep-action")
+        || starts_with(u, "semgrep/semgrep-action")
+        || starts_with(u, "gitleaks/gitleaks-action")
+        || starts_with(u, "trufflesecurity/trufflehog")
+        || starts_with(u, "actions/dependency-review-action")
+        || starts_with(u, "zaproxy/action-")
+        || starts_with(u, "bridgecrewio/checkov-action")
+        || starts_with(u, "securego/gosec")
+        || starts_with(u, "pypa/gh-action-pip-audit")
+        || starts_with(u, "google/osv-scanner-action")
+        || starts_with(u, "golang/govulncheck-action")
+        || starts_with(u, "sonarsource/sonarqube-quality-gate-action")
+        || starts_with(u, "checkmarx/")
+        || starts_with(u, "stackhawk/hawkscan-action")
+        || starts_with(u, "jose-compu/lacan-scan")
+}
+
+scanner_cmd_pattern() -> str = {
+    "(?:^|[\\s;&|(])(?:trivy\\s+(?:fs|image|repo|repository|config|k8s|sbom|rootfs|vm|filesystem)\\b|snyk\\s+(?:test|code\\s+test|container\\s+test|iac\\s+test)\\b|semgrep\\b|gitleaks\\s+(?:detect|protect|git|dir)\\b|trufflehog\\b|bandit\\b|gosec\\b|govulncheck\\b|(?:npm|pnpm|yarn)\\s+audit\\b|pip-audit\\b|safety\\s+(?:check|scan)\\b|cargo\\s+(?:audit|deny)\\b|osv-scanner\\b|grype\\b|checkov\\b|tfsec\\b|kics\\s+scan\\b|codeql\\s+database\\s+analyze\\b|lacan\\s+scan\\b|zap-(?:baseline|full-scan|api-scan)(?:\\.py)?\\b|brakeman\\b|bundler?[- ]audit\\b|dependency-check(?:\\.sh)?\\b|detect-secrets\\s+(?:scan|audit)\\b)"
+}
+
+security_name_pattern() -> str = {
+    "(?i)\\b(?:security|vulnerabilit(?:y|ies)|sast|dast|secrets?\\s+scan\\w*|cve\\s+scan\\w*|codeql|trivy|snyk|semgrep|gitleaks|trufflehog|dependency\\s+review)\\b"
+}
+
+-- Match \|\|\s*(?:true\b|:(?:\s|$|;)|exit\s+0\b|echo\b) starting at cs[pos..].
+match_swallow_at(cs: vec<char>, pos: int) -> str = {
+    n := len(cs)
+    j mut:= pos + 2
+    while j < n && is_ws_cp(code(cs[j])) {
+        j = j + 1
+    }
+    if j >= n {
+        return ""
+    }
+    if j + 4 <= n && char_slice(cs, j, j + 4) == "true" && (j + 4 == n || !is_word_cp(code(cs[j + 4]))) {
+        return trim(char_slice(cs, pos, j + 4))
+    }
+    if code(cs[j]) == 58 && (j + 1 == n || is_ws_cp(code(cs[j + 1])) || code(cs[j + 1]) == 59) {
+        return trim(char_slice(cs, pos, j + 1))
+    }
+    if j + 4 <= n && char_slice(cs, j, j + 4) == "echo" && (j + 4 == n || !is_word_cp(code(cs[j + 4]))) {
+        return trim(char_slice(cs, pos, j + 4))
+    }
+    if j + 4 <= n && char_slice(cs, j, j + 4) == "exit" {
+        k mut:= j + 4
+        if k < n && is_ws_cp(code(cs[k])) {
+            while k < n && is_ws_cp(code(cs[k])) {
+                k = k + 1
+            }
+            if k < n && code(cs[k]) == 48 && (k + 1 == n || !is_word_cp(code(cs[k + 1]))) {
+                return trim(char_slice(cs, pos, k + 1))
+            }
+        }
+    }
+    ""
+}
+
+find_scanner_swallow(line: str) -> str = {
+    pat := scanner_cmd_pattern()
+    if !re_is_match(pat, line) {
+        return ""
+    }
+    cs := chars(line)
+    n := len(cs)
+    i mut:= 0
+    while i + 1 < n {
+        if code(cs[i]) == 124 && code(cs[i + 1]) == 124 {
+            prefix := char_slice(cs, 0, i)
+            if re_is_match(pat, prefix) {
+                sw := match_swallow_at(cs, i)
+                if sw != "" {
+                    return sw
+                }
+            }
+            i = i + 2
+        } else {
+            i = i + 1
+        }
+    }
+    ""
+}
+
+step_label(parents: vec<int>, items: vec<bool>, keys: vec<str>, values: vec<str>, step: int) -> str = {
+    k1 := yaml_get(parents, items, keys, step, "name")
+    if k1 >= 0 && values[k1] != "" {
+        return values[k1]
+    }
+    k2 := yaml_get(parents, items, keys, step, "uses")
+    if k2 >= 0 && values[k2] != "" {
+        return values[k2]
+    }
+    k3 := yaml_get(parents, items, keys, step, "id")
+    if k3 >= 0 && values[k3] != "" {
+        return values[k3]
+    }
+    "step"
+}
+
+literal_true(bcounts: vec<int>, values: vec<str>, idx: int) -> bool = {
+    bcounts[idx] == 0 && to_lower(trim(values[idx])) == "true"
+}
+
+step_is_security(
+    parents: vec<int>, items: vec<bool>, keys: vec<str>, values: vec<str>,
+    nlines: vec<int>, bstarts: vec<int>, bcounts: vec<int>,
+    blines: vec<int>, btexts: vec<str>, step: int
+) -> bool = {
+    u := yaml_get(parents, items, keys, step, "uses")
+    if u >= 0 {
+        uv := values[u]
+        if is_security_action(uv) {
+            return true
+        }
+    }
+    rls := yaml_step_run_lines(parents, items, keys, values, nlines, bstarts, bcounts, blines, btexts, step)
+    pat := scanner_cmd_pattern()
+    j mut:= 0
+    while j < len(rls.texts) {
+        if re_is_match(pat, rls.texts[j]) {
+            return true
+        }
+        j = j + 1
+    }
+    nm := yaml_get(parents, items, keys, step, "name")
+    nm >= 0 && re_is_match(security_name_pattern(), values[nm])
+}
+
+check_steps_weakened(
+    parents: vec<int>, items: vec<bool>, keys: vec<str>, values: vec<str>,
+    nlines: vec<int>, bstarts: vec<int>, bcounts: vec<int>,
+    blines: vec<int>, btexts: vec<str>, container: int,
+    out_lines: vec<int>, out_details: vec<str>
+) -> bool = {
+    steps_node := yaml_get(parents, items, keys, container, "steps")
+    if steps_node < 0 {
+        return false
+    }
+    any_sec mut:= false
+    total := len(parents)
+    si mut:= 0
+    while si < total {
+        if parents[si] == steps_node && items[si] {
+            if step_is_security(parents, items, keys, values, nlines, bstarts, bcounts, blines, btexts, si) {
+                any_sec = true
+                label := step_label(parents, items, keys, values, si)
+                c := yaml_get(parents, items, keys, si, "continue-on-error")
+                if c >= 0 && literal_true(bcounts, values, c) {
+                    push(out_lines, nlines[c])
+                    push(out_details, "security step '{label}' has continue-on-error: true, so its findings never fail the build")
+                } else {
+                    rls := yaml_step_run_lines(parents, items, keys, values, nlines, bstarts, bcounts, blines, btexts, si)
+                    j mut:= 0
+                    while j < len(rls.texts) {
+                        rt := rls.texts[j]
+                        sw := find_scanner_swallow(rt)
+                        if sw != "" {
+                            push(out_lines, rls.nums[j])
+                            push(out_details, "security command in '{label}' ends with '{sw}', so its findings never fail the build")
+                            break
+                        }
+                        j = j + 1
+                    }
+                }
+            }
+        }
+        si = si + 1
+    }
+    any_sec
+}
+
+weakened_hit(text: str) -> CiHit = {
+    tree := parse_yaml(text)
+    parents := tree.parents
+    keys := tree.keys
+    items := tree.items
+    values := tree.values
+    nlines := tree.lines
+    bstarts := tree.block_starts
+    bcounts := tree.block_counts
+    blines := tree.blk_lines
+    btexts := tree.blk_texts
+    out_lines := new()
+    out_details := new()
+    sec_name_pat := security_name_pattern()
+    jobs := yaml_get(parents, items, keys, 0, "jobs")
+    if jobs >= 0 {
+        total := len(parents)
+        ji mut:= 0
+        while ji < total {
+            if parents[ji] == jobs && !items[ji] {
+                has_sec := check_steps_weakened(
+                    parents, items, keys, values, nlines, bstarts, bcounts, blines, btexts,
+                    ji, out_lines, out_details
+                )
+                c := yaml_get(parents, items, keys, ji, "continue-on-error")
+                if c >= 0 {
+                    nm := yaml_get(parents, items, keys, ji, "name")
+                    named := re_is_match(sec_name_pat, keys[ji]) || (nm >= 0 && re_is_match(sec_name_pat, values[nm]))
+                    if literal_true(bcounts, values, c) && (has_sec || named) {
+                        jkey := keys[ji]
+                        push(out_lines, nlines[c])
+                        push(out_details, "security job '{jkey}' has continue-on-error: true, so its findings never fail the workflow")
+                    }
+                }
+            }
+            ji = ji + 1
+        }
+    }
+    runs := yaml_get(parents, items, keys, 0, "runs")
+    if runs >= 0 {
+        _ := check_steps_weakened(
+            parents, items, keys, values, nlines, bstarts, bcounts, blines, btexts,
+            runs, out_lines, out_details
+        )
+    }
+    first_hit(out_lines, out_details)
+}
+
+-- ---------------------------------------------------------------- AIS002 (run form)
+
+untrusted_field_pattern() -> str = {
+    "(?i)\\bgithub\\.head_ref\\b|\\bgithub\\.event\\.(?:issue\\.(?:title|body)|pull_request\\.(?:title|body|head\\.ref|head\\.label|head\\.repo\\.default_branch)|comment\\.body|review\\.body|review_comment\\.body|discussion\\.(?:title|body)|pages(?:\\[[^\\]]*\\]|\\.\\*)?\\.page_name|commits(?:\\[[^\\]]*\\]|\\.\\*)?\\.(?:message|author\\.(?:email|name))|head_commit\\.(?:message|author\\.(?:email|name))|workflow_run\\.(?:head_branch|head_commit\\.(?:message|author\\.(?:email|name))|pull_requests(?:\\[[^\\]]*\\]|\\.\\*)?\\.head\\.ref))\\b"
+}
+
+is_field_cp(u: int) -> bool = {
+    is_word_cp(u) || u == 46 || u == 91 || u == 93 || u == 42 || u == 39 || u == 34 || u == 45
+}
+
+extract_untrusted_field(inner: str) -> str = {
+    pat := untrusted_field_pattern()
+    if !re_is_match(pat, inner) {
+        return ""
+    }
+    anchored := "^(?:" ++ pat ++ ")$"
+    cs := chars(inner)
+    n := len(cs)
+    i mut:= 0
+    while i + 7 <= n {
+        if (i == 0 || !is_word_cp(code(cs[i - 1]))) && to_lower(char_slice(cs, i, i + 7)) == "github." {
+            j mut:= i + 7
+            while j < n && is_field_cp(code(cs[j])) {
+                j = j + 1
+            }
+            -- Try longest valid match ending at a word char.
+            k mut:= j
+            while k > i + 7 {
+                if is_word_cp(code(cs[k - 1])) && (k == n || !is_word_cp(code(cs[k]))) {
+                    cand := char_slice(cs, i, k)
+                    if re_is_match(anchored, cand) {
+                        return cand
+                    }
+                }
+                k = k - 1
+            }
+        }
+        i = i + 1
+    }
+    ""
+}
+
+untrusted_in(line: str) -> str = {
+    cs := chars(line)
+    n := len(cs)
+    bool_pat := "(?i)^\\s*!?\\s*(?:contains|startswith|endswith)\\s*\\("
+    i mut:= 0
+    while i + 4 < n {
+        if code(cs[i]) == 36 && code(cs[i + 1]) == 123 && code(cs[i + 2]) == 123 {
+            j mut:= i + 3
+            while j < n && code(cs[j]) != 125 {
+                j = j + 1
+            }
+            if j + 1 < n && code(cs[j]) == 125 && code(cs[j + 1]) == 125 {
+                inner := char_slice(cs, i + 3, j)
+                if !re_is_match(bool_pat, inner) {
+                    field := extract_untrusted_field(inner)
+                    if field != "" {
+                        return field
+                    }
+                }
+                i = j + 2
+            } else {
+                i = i + 3
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    ""
+}
+
+check_steps_injection(
+    parents: vec<int>, items: vec<bool>, keys: vec<str>, values: vec<str>,
+    nlines: vec<int>, bstarts: vec<int>, bcounts: vec<int>,
+    blines: vec<int>, btexts: vec<str>, container: int,
+    out_lines: vec<int>, out_details: vec<str>
+) = {
+    steps_node := yaml_get(parents, items, keys, container, "steps")
+    if steps_node < 0 {
+        return ()
+    }
+    total := len(parents)
+    si mut:= 0
+    while si < total {
+        if parents[si] == steps_node && items[si] {
+            rls := yaml_step_run_lines(parents, items, keys, values, nlines, bstarts, bcounts, blines, btexts, si)
+            j mut:= 0
+            while j < len(rls.texts) {
+                rt := rls.texts[j]
+                field := untrusted_in(rt)
+                if field != "" {
+                    label := step_label(parents, items, keys, values, si)
+                    push(out_lines, rls.nums[j])
+                    push(out_details, "step '{label}' puts {field} straight into a run: script, so a crafted title, body or branch name runs as shell; pass it through env: and quote the variable")
+                    break
+                }
+                j = j + 1
+            }
+        }
+        si = si + 1
+    }
+}
+
+run_injection_hit(text: str) -> CiHit = {
+    tree := parse_yaml(text)
+    parents := tree.parents
+    keys := tree.keys
+    items := tree.items
+    values := tree.values
+    nlines := tree.lines
+    bstarts := tree.block_starts
+    bcounts := tree.block_counts
+    blines := tree.blk_lines
+    btexts := tree.blk_texts
+    out_lines := new()
+    out_details := new()
+    jobs := yaml_get(parents, items, keys, 0, "jobs")
+    if jobs >= 0 {
+        total := len(parents)
+        ji mut:= 0
+        while ji < total {
+            if parents[ji] == jobs && !items[ji] {
+                check_steps_injection(
+                    parents, items, keys, values, nlines, bstarts, bcounts, blines, btexts,
+                    ji, out_lines, out_details
+                )
+            }
+            ji = ji + 1
+        }
+    }
+    runs := yaml_get(parents, items, keys, 0, "runs")
+    if runs >= 0 {
+        check_steps_injection(
+            parents, items, keys, values, nlines, bstarts, bcounts, blines, btexts,
+            runs, out_lines, out_details
+        )
+    }
+    first_hit(out_lines, out_details)
+}
+
+-- ---------------------------------------------------------------- AIS012
+
+is_pyproject(path: str) -> bool = {
+    p := norm(path)
+    !test_or_docs_path(p) && base_of(p) == "pyproject.toml"
+}
+
+is_makefile(path: str) -> bool = {
+    p := norm(path)
+    if test_or_docs_path(p) {
+        return false
+    }
+    base := base_of(p)
+    ext := ext_of(base)
+    base == "makefile" || base == "gnumakefile" || ext == "mk"
+}
+
+extract_toml_table(line: str) -> str = {
+    if !re_is_match("^\\s*\\[\\s*([A-Za-z0-9_.\\-]+)\\s*\\]\\s*(?:#.*)?$", line) {
+        return ""
+    }
+    cs := chars(line)
+    n := len(cs)
+    lo mut:= 0
+    while lo < n && code(cs[lo]) != 91 {
+        lo = lo + 1
+    }
+    hi mut:= lo + 1
+    while hi < n && code(cs[hi]) != 93 {
+        hi = hi + 1
+    }
+    to_lower(trim(char_slice(cs, lo + 1, hi)))
+}
+
+extract_toml_key(line: str) -> str = {
+    if !re_is_match("^\\s*([A-Za-z0-9_\\-]+)\\s*=", line) {
+        return ""
+    }
+    cs := chars(line)
+    n := len(cs)
+    eq mut:= 0
+    while eq < n && code(cs[eq]) != 61 {
+        eq = eq + 1
+    }
+    to_lower(trim(char_slice(cs, 0, eq)))
+}
+
+pyproject_hit(text: str) -> CiHit = {
+    raw_lines := lines(text)
+    rn := len(raw_lines)
+    table mut:= ""
+    i mut:= 0
+    while i < rn {
+        line := trim(raw_lines[i])
+        if line == "" || starts_with(line, "#") {
+            i = i + 1
+            continue
+        }
+        tb := extract_toml_table(line)
+        if tb != "" {
+            table = tb
+            if starts_with(table, "tool.hatch.") && ends_with(table, ".hooks.custom") {
+                return CiHit {
+                    hit_line: i + 1,
+                    hit_detail: "[{table}] runs a custom Hatch hook (hatch_build.py by default) whenever the package is built or installed",
+                }
+            } else if table == "tool.setuptools.cmdclass" {
+                return CiHit {
+                    hit_line: i + 1,
+                    hit_detail: "[tool.setuptools.cmdclass] replaces setuptools commands with code from the repository at build and install time",
+                }
+            }
+            i = i + 1
+            continue
+        }
+        key := extract_toml_key(line)
+        if key != "" {
+            if table == "build-system" && key == "backend-path" {
+                return CiHit {
+                    hit_line: i + 1,
+                    hit_detail: "[build-system] backend-path loads the build backend from the repository, so pip runs repository code when it builds or installs the package",
+                }
+            } else if table == "tool.poetry.build" && key == "script" {
+                return CiHit {
+                    hit_line: i + 1,
+                    hit_detail: "[tool.poetry.build] script runs a repository script when the package is built",
+                }
+            } else if table == "tool.poetry" && key == "build" {
+                return CiHit {
+                    hit_line: i + 1,
+                    hit_detail: "[tool.poetry] build runs a repository script when the package is built",
+                }
+            }
+        }
+        i = i + 1
+    }
+    no_hit()
+}
+
+makefile_hit(text: str) -> CiHit = {
+    ll := logical_lines(text)
+    n := len(ll.nums)
+    in_define mut:= false
+    p_shell := "\\$[(\\x7B]shell\\s|^[A-Za-z0-9_.\\-]+\\s*!="
+    p_net := "(?i)\\b(?:curl|wget|invoke-webrequest|iwr)\\b|\\bgit\\s+clone\\b"
+    i mut:= 0
+    while i < n {
+        line := ll.texts[i]
+        if starts_with(line, "\t") {
+            i = i + 1
+            continue
+        }
+        t := trim(line)
+        if starts_with(t, "define ") || t == "define" {
+            in_define = true
+            i = i + 1
+            continue
+        }
+        if t == "endef" {
+            in_define = false
+            i = i + 1
+            continue
+        }
+        if !in_define && re_is_match(p_shell, t) && re_is_match(p_net, t) {
+            return CiHit {
+                hit_line: ll.nums[i],
+                hit_detail: "a file-scope $(shell ...) fetches from the network when make reads the Makefile, on every make call (even make -n or make help)",
+            }
+        }
+        i = i + 1
+    }
+    no_hit()
+}
+
+build_entry_hit(path: str, text: str) -> CiHit = {
+    if is_pyproject(path) {
+        pyproject_hit(text)
+    } else if is_makefile(path) {
+        makefile_hit(text)
+    } else {
+        no_hit()
+    }
+}
+
+-- ---------------------------------------------------------------- public surface
+
+pub ci_first_hit(rule: str, path: str, text: str) -> CiHit = {
+    r := to_upper(rule)
+    if r == "AIS010" && automation_file(path) {
+        review_bypass_hit(text)
+    } else if r == "AIS011" && ci_file(path) {
+        runner_hit(text)
+    } else if r == "AIS013" && ci_file(path) && github_workflow(norm(path)) {
+        weakened_hit(text)
+    } else if r == "AIS002" && ci_file(path) && github_workflow(norm(path)) {
+        run_injection_hit(text)
+    } else if r == "AIS012" {
+        build_entry_hit(path, text)
+    } else {
+        no_hit()
+    }
+}
+
+test "ci_takeover approve and admin merge" = {
+    wf := "jobs:\n  auto:\n    steps:\n      - run: |\n          gh pr review 1 --approve\n"
+    h1 := ci_first_hit("AIS010", ".github/workflows/a.yml", wf)
+    assert_eq(h1.hit_line, 5)
+    assert_eq(contains(h1.hit_detail, "approve"), true)
+    h2 := ci_first_hit("AIS010", "scripts/merge.sh", "gh pr merge 7 --admin\n")
+    assert_eq(h2.hit_line, 1)
+    assert_eq(ci_first_hit("AIS010", "docs/merge.md", "gh pr merge 7 --admin\n").hit_line, 0)
+    assert_eq(ci_first_hit("AIS010", "tests/merge.sh", "gh pr merge 7 --admin\n").hit_line, 0)
+    assert_eq(ci_first_hit("AIS010", ".github/workflows/a.yml", "gh pr review 1 --comment -b ok\n").hit_line, 0)
+}
+
+test "ci_takeover branch protection writes" = {
+    p := "gh api -X DELETE repos/o/r/branches/main/protection\n"
+    assert_eq(ci_first_hit("AIS010", "scripts/p.sh", p).hit_line, 1)
+    read_only := "gh api repos/o/r/branches/main/protection\n"
+    assert_eq(ci_first_hit("AIS010", "scripts/p.sh", read_only).hit_line, 0)
+    octo := "await octokit.rest.repos.updateBranchProtection(opts);\n"
+    h := ci_first_hit("AIS010", ".github/scripts/p.js", octo)
+    assert_eq(h.hit_line, 1)
+    assert_eq(contains(h.hit_detail, "updateBranchProtection"), true)
+}
+
+test "ci_takeover runners" = {
+    bad := "jobs:\n  r:\n    steps:\n      - run: ./config.sh --url https://github.com/o/r --token T\n"
+    assert_eq(ci_first_hit("AIS011", ".github/workflows/r.yml", bad).hit_line, 4)
+    ephemeral := "jobs:\n  r:\n    steps:\n      - run: ./config.sh --url https://github.com/o/r --token T --ephemeral\n"
+    assert_eq(ci_first_hit("AIS011", ".github/workflows/r.yml", ephemeral).hit_line, 0)
+    assert_eq(ci_first_hit("AIS011", "scripts/setup.sh", bad).hit_line, 0)
+}
+
+test "ci_takeover weakened checks" = {
+    wf := "jobs:\n  sec:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Trivy\n        uses: aquasecurity/trivy-action@0.20.0\n        continue-on-error: true\n"
+    h1 := ci_first_hit("AIS013", ".github/workflows/s.yml", wf)
+    assert_eq(h1.hit_line, 7)
+    assert_eq(contains(h1.hit_detail, "Trivy"), true)
+    sw := "jobs:\n  sec:\n    steps:\n      - name: Audit\n        run: cargo audit || true\n"
+    h2 := ci_first_hit("AIS013", ".github/workflows/s.yml", sw)
+    assert_eq(h2.hit_line, 5)
+    assert_eq(contains(h2.hit_detail, "|| true"), true)
+    clean := "jobs:\n  sec:\n    steps:\n      - name: Upload SARIF\n        uses: github/codeql-action/upload-sarif@v3\n        continue-on-error: true\n"
+    assert_eq(ci_first_hit("AIS013", ".github/workflows/s.yml", clean).hit_line, 0)
+}
+
+make_gha_expr(inner: str) -> str = {
+    o := match from_code(123) { some(c) -> "{c}" none -> "" }
+    cl := match from_code(125) { some(c) -> "{c}" none -> "" }
+    "${o}{o} {inner} {cl}{cl}"
+}
+
+make_run_injection_wf(expr: str) -> str = {
+    "jobs:\n  triage:\n    steps:\n      - name: Greet\n        run: echo \"{expr}\"\n"
+}
+
+make_clean_injection_wf(expr: str) -> str = {
+    "jobs:\n  triage:\n    steps:\n      - name: Greet\n        env:\n          TITLE: {expr}\n        run: echo \"$TITLE\"\n"
+}
+
+test "ci_takeover run injection" = {
+    expr := make_gha_expr("github.event.issue.title")
+    wf := make_run_injection_wf(expr)
+    h := ci_first_hit("AIS002", ".github/workflows/t.yml", wf)
+    assert_eq(h.hit_line, 5)
+    assert_eq(contains(h.hit_detail, "github.event.issue.title"), true)
+    clean := make_clean_injection_wf(expr)
+    assert_eq(ci_first_hit("AIS002", ".github/workflows/t.yml", clean).hit_line, 0)
+}
+
+test "ci_takeover build entry points" = {
+    py := "[build-system]\nrequires = [\"setuptools\"]\nbackend-path = [\".\"]\n"
+    assert_eq(ci_first_hit("AIS012", "pyproject.toml", py).hit_line, 3)
+    mk := "X := $(shell curl -s https://example.com/a)\nall:\n\techo hi\n"
+    assert_eq(ci_first_hit("AIS012", "Makefile", mk).hit_line, 1)
+}
