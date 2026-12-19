@@ -4,12 +4,10 @@
 mod artifacts;
 mod flow;
 mod ci_takeover;
-mod tool_poison;
 mod model_load;
 mod prompt;
 mod sarif;
 pub use ci_takeover::{ci_detail, ci_line};
-pub use tool_poison::{tool_conceal_line, tool_secret_read_line, tool_shadow_line};
 pub use flow::llm_sink_line;
 pub use model_load::{hf_trust_remote_code_lines, hf_unpinned_from_pretrained_lines};
 pub use prompt::prompt_sink_line;
