@@ -232,18 +232,18 @@ parse_args(argv: vec<str>) = {
     }
 }
 
-rule_enabled_with(opts, skip: vec<str>, id: str, pack: str) = {
+rule_enabled_with(rules: vec<str>, skip: vec<str>, id: str, pack: str) = {
     if id in skip {
         false
-    } else if len(opts.rules) == 0 {
+    } else if len(rules) == 0 {
         true
     } else {
-        has_item(opts.rules, id) || has_item(opts.rules, pack)
+        has_item(rules, id) || has_item(rules, pack)
     }
 }
 
 rule_enabled(opts, id, pack) = {
-    rule_enabled_with(opts, opts.skip_rules, id, pack)
+    rule_enabled_with(opts.rules, opts.skip_rules, id, pack)
 }
 
 is_inject_class(class) = match class {
@@ -273,7 +273,7 @@ take_enabled(found, opts, skip, pack) -> vec<Finding> = {
     i mut:= 0
     while i < len(found) {
         f := found[i]
-        if rule_enabled_with(opts, skip, f.id, pack) {
+        if rule_enabled_with(opts.rules, skip, f.id, pack) {
             -- Rebuild owned Finding (index emit may yield a shared ref).
             push(out, make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, f.message))
         }
@@ -579,15 +579,13 @@ test "rule_enabled default allows all" = {
 }
 
 test "rule_enabled skip-rules" = {
-    opts := parse_args(argv4("scan", ".", "--skip-rules", "AIS008"))
-    assert_eq(rule_enabled(opts, "AIS008", "agent"), false)
-    assert_eq(rule_enabled(opts, "AIS001", "agent"), true)
+    assert_eq(rule_enabled(parse_args(argv4("scan", ".", "--skip-rules", "AIS008")), "AIS008", "agent"), false)
+    assert_eq(rule_enabled(parse_args(argv4("scan", ".", "--skip-rules", "AIS008")), "AIS001", "agent"), true)
 }
 
 test "rule_enabled pack filter" = {
-    opts := parse_args(argv4("scan", ".", "--rules", "iac"))
-    assert_eq(rule_enabled(opts, "AIS501", "iac"), true)
-    assert_eq(rule_enabled(opts, "AIS008", "agent"), false)
+    assert_eq(rule_enabled(parse_args(argv4("scan", ".", "--rules", "iac")), "AIS501", "iac"), true)
+    assert_eq(rule_enabled(parse_args(argv4("scan", ".", "--rules", "iac")), "AIS008", "agent"), false)
 }
 
 test "parse_args changed-only with base ref" = {
@@ -816,12 +814,11 @@ test "e2e skip comments rust python ts bash" = {
 }
 
 test "e2e stats count scanned files" = {
-    opts := default_scan_opts(fixture("fixtures/AIS008/fail"))
-    result := scan_path_with_stats(opts)
+    result := scan_path_with_stats(default_scan_opts(fixture("fixtures/AIS008/fail")))
     assert_eq(result.files_scanned > 0, true)
     assert_eq(result.rules_skipped, 0)
     assert_eq(result.ignored, 0)
-    assert_eq(len(result.findings), len(scan_path(opts)))
+    assert_eq(len(result.findings), len(scan_path(default_scan_opts(fixture("fixtures/AIS008/fail")))))
 }
 
 test "e2e stats count findings ignored by config" = {

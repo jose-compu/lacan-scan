@@ -120,15 +120,15 @@ jobs:
             ~/.cargo/git/db/
             target/
             crates/lacan_shim/target/
-          key: ${{ runner.os }}-cargo-v2-crisp-1.15.1-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-cargo-v2-crisp-1.16.0-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-v2-crisp-1.15.1-rust-1.90.0-
+            ${{ runner.os }}-cargo-v2-crisp-1.16.0-rust-1.90.0-
 
-      - name: Install Crisp 1.15.1
+      - name: Install Crisp 1.16.0
         run: |
           set -euo pipefail
-          if ! command -v crisp >/dev/null 2>&1 || ! crisp --version | grep -q '1\.15\.0'; then
-            cargo install crisp-lang --locked --version 1.15.1 --force
+          if ! command -v crisp >/dev/null 2>&1 || ! crisp --version | grep -q '1\.16\.0'; then
+            cargo install crisp-lang --locked --version 1.16.0 --force
           fi
           crisp --version
 
@@ -209,7 +209,7 @@ jobs:
             ~/.cargo/git/db/
             target/
             crates/lacan_shim/target/
-          key: ${{ runner.os }}-cargo-v2-crisp-1.15.1-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-cargo-v2-crisp-1.16.0-rust-1.90.0-${{ hashFiles('crates/lacan_shim/Cargo.lock', 'crisp.toml', 'rust-toolchain.toml') }}
 
   # The only check to require in branch protection. Skipped jobs count as a pass.
   ci-ok:

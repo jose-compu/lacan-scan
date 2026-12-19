@@ -67,10 +67,6 @@ text = re.sub(
     count=1,
 )
 
-# Crisp 1.15.1 `crisp test` omits `regex = "1"` from Cargo.toml even though `crisp emit` adds it.
-if "regex =" not in text:
-    text = text + 'regex = "1"\n'
-
 if for_publish:
     if "include =" not in text:
         text = text.replace(
