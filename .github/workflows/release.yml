@@ -111,14 +111,13 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 12.4.0
+            ## 12.5.0
 
-            Reporting coverage, hostile-input limits, every occurrence of a pattern, and experimental AIS005. Built with Crisp 1.16.0 (MSRV 1.88).
+            Experimental AIS212 detector for unsafe deserialization calls in Python source and notebooks. Built with Crisp 1.16.0 (MSRV 1.90).
 
-            - **Files that were not fully scanned (#29, #144).** Files larger than 10 MiB, Git LFS pointers, files that are not valid UTF-8, and files that exceed the per-file time budget are listed as not fully scanned with a reason, in the CLI summary and list, in the JSON `summary` (`not_fully_scanned`, `unscanned_files`), in SARIF (`invocations[].toolExecutionNotifications`), and in the Action job summary. These reports never change the exit code.
-            - **Per-file time budget (#144).** Each file gets a wall-clock budget across all detectors, 10000 ms by default, changed with `--file-timeout-ms N` (`0` disables it). The budget is checked between detector groups. A file that runs over it stops early and is reported as time budget exceeded instead of holding the job. `--fail-on` behavior is unchanged.
-            - **Every occurrence (#28).** Rules that used to report only the first matching line in a file now report each matching line, at most 200 lines per pattern and file. Duplicate collapsing from v12.2.0 still keeps one finding per rule, file, line and message, and `--no-dedup` still keeps exact repeats.
-            - **Experimental AIS005 (#9).** AIS005 (HIGH, experimental, non-blocking) reports SKILL.md files and `.claude/commands/*.md` that run shell commands when loaded through dynamic context injection, skill frontmatter command hooks, and agent settings whose hooks run a command on session start or load.
+            - **Experimental AIS212 (#139).** AIS212 (HIGH/MEDIUM, experimental, non-blocking) uses the tree-sitter Python parser to detect `pickle`, `dill`, and `cloudpickle` loads, `joblib.load`, `numpy.load(..., allow_pickle=True)`, and `torch.load(...)` without `weights_only=True` in Python source and Jupyter notebooks (skipping tests and fixtures).
+            - **Severity tiers and opt-in guard.** Findings are HIGH when the input comes from a function parameter, request, network, database, or dynamic source, and MEDIUM for a constant local path. Calls gated behind an explicit opt-in guard that raises by default (such as `if not allow_pickle: raise`) stay clean, as do `torch.load(..., weights_only=True)` and `numpy.load` without pickle.
+            - **Non-blocking under @v12.** AIS212 ships as experimental and never changes exit codes; promotion to blocking waits for a measured precision baseline.
 
             ## GitHub Action
             ```yaml
@@ -133,7 +132,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.4.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.5.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:
