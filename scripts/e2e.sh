@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end checks against the built lacan binary and fixtures/.
+# lacan:skip=AIS102:e2e script constructs a temporary prompt-injection test fixture
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,7 +14,7 @@ fi
 
 echo "== version =="
 "$bin" --version | tee /tmp/lacan-e2e-version.txt
-grep -F 'lacan 12.4.0' /tmp/lacan-e2e-version.txt
+grep -F 'lacan 12.5.0' /tmp/lacan-e2e-version.txt
 
 echo "== help =="
 help_out="$("$bin" --help)"
@@ -31,7 +32,7 @@ for dir in fixtures/*/fail; do
   set -e
   printf '%s\n' "$out"
   # Experimental rules must appear in output but never fail the job.
-  if [[ "$rule" == "AIS005" || "$rule" == "AIS002" || "$rule" == "AIS003" || "$rule" == "AIS004" || "$rule" == "AIS006" || "$rule" == "AIS007" || "$rule" == "AIS009" || "$rule" == "AIS104" || "$rule" == "AIS107" || "$rule" == "AIS110" || "$rule" == "AIS205" || "$rule" == "AIS206" || "$rule" == "AIS207" || "$rule" == "AIS208" || "$rule" == "AIS209" || "$rule" == "AIS211" || "$rule" == "AIS803" || "$rule" == "AIS903" || "$rule" == "AIS1003" || "$rule" == "AIS013" || "$rule" == "AIS012" || "$rule" == "AIS503" || "$rule" == "AIS505" || "$rule" == "AIS506" ]]; then
+  if [[ "$rule" == "AIS005" || "$rule" == "AIS002" || "$rule" == "AIS003" || "$rule" == "AIS004" || "$rule" == "AIS006" || "$rule" == "AIS007" || "$rule" == "AIS009" || "$rule" == "AIS104" || "$rule" == "AIS107" || "$rule" == "AIS110" || "$rule" == "AIS205" || "$rule" == "AIS206" || "$rule" == "AIS207" || "$rule" == "AIS208" || "$rule" == "AIS209" || "$rule" == "AIS211" || "$rule" == "AIS212" || "$rule" == "AIS803" || "$rule" == "AIS903" || "$rule" == "AIS1003" || "$rule" == "AIS013" || "$rule" == "AIS012" || "$rule" == "AIS503" || "$rule" == "AIS505" || "$rule" == "AIS506" ]]; then
     if [[ "$rc" -ne 0 ]]; then
       echo "expected rc=0 for experimental $dir, got $rc" >&2
       fail_rc=1
@@ -202,6 +203,26 @@ grep -F '### Not fully scanned (3)' "$tmp/uns-summary.md" >/dev/null
 "$bin" scan "$root/fixtures/AIS008/fail" --fail-on LOW --output json --json-file "$tmp/clean.json" >/dev/null || true
 python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["summary"]; assert s["not_fully_scanned"]==0, s' "$tmp/clean.json"
 ("$bin" scan "$root/src/main.crp" --file-timeout-ms 1 --fail-on LOW --output cli || true) | grep -F 'time budget exceeded' >/dev/null
+
+
+echo "== AIS212 unsafe deserialization (v12.5.0, #139) =="
+for d in "$root"/fixtures/AIS212/fail/*; do
+  out="$("$bin" scan "$d" --fail-on LOW --output cli)"
+  printf '%s\n' "$out" | grep -F 'Check: AIS212' >/dev/null
+  "$bin" scan "$d" --rules AIS212 --fail-on LOW --output cli >/dev/null
+  "$bin" scan "$d" --rules AIS212 --fail-on LOW --output sarif --sarif-file "$tmp/ais212.sarif"
+  grep -q '"helpUri": "https://lacanscan.dev/#rule-AIS212"' "$tmp/ais212.sarif"
+done
+"$bin" scan "$root/fixtures/AIS212/fail/pickle-high" --rules AIS212 --fail-on LOW --output cli | grep -F 'Severity: HIGH' >/dev/null
+"$bin" scan "$root/fixtures/AIS212/fail/pickle-medium" --rules AIS212 --fail-on LOW --output cli | grep -F 'Severity: MEDIUM' >/dev/null
+"$bin" scan "$root/fixtures/AIS212/fail/torch-no-weights-only" --rules AIS212 --fail-on LOW --output cli | grep -c 'Check: AIS212' | grep -qx '2'
+for d in "$root"/fixtures/AIS212/pass/*; do
+  out="$("$bin" scan "$d" --fail-on LOW --output cli)"
+  if printf '%s\n' "$out" | grep -F 'Check: AIS212' >/dev/null; then
+    echo "unexpected AIS212 in $d" >&2
+    exit 1
+  fi
+done
 
 if [[ "$fail_rc" -ne 0 ]]; then
   echo "e2e fixture matrix failed" >&2

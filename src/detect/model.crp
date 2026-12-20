@@ -2,8 +2,8 @@
 
 use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
 use detect.inject { ais106 }
-use lacan_shim { safetensors_header_issue, safetensors_diff_issue, gguf_header_issue, gguf_chat_templates, model_format_issue, hf_unpinned_from_pretrained_lines, hf_trust_remote_code_lines }
-use text { re_find_line, re_find_lines, ngram_count, path_extension, file_len }
+use lacan_shim { safetensors_header_issue, safetensors_diff_issue, gguf_header_issue, gguf_chat_templates, model_format_issue, hf_unpinned_from_pretrained_lines, hf_trust_remote_code_lines, unsafe_deser_hits }
+use text { re_find_line, re_find_lines, ngram_count, path_basename, path_extension, file_len }
 
 pub ais202(path: str, text: str) -> vec<Finding> = {
     out := new()
@@ -267,6 +267,89 @@ pub ais211(path, base_ref) -> vec<Finding> = {
     out
 }
 
+
+deser_base_is_test(base: str) -> bool = {
+    starts_with(base, "test_") || ends_with(base, "_test.py")
+        || contains(base, ".test.") || contains(base, ".spec.")
+        || base == "conftest.py"
+}
+
+deser_path_is_test(p: str) -> bool = {
+    starts_with(p, "tests/") || starts_with(p, "test/")
+        || contains(p, "/tests/") || contains(p, "/test/") || contains(p, "/__tests__/")
+}
+
+deser_is_test_path(path: str) -> bool = {
+    p := to_lower(replace(path, "\\", "/"))
+    base := to_lower(path_basename(p))
+    deser_path_is_test(p) || deser_base_is_test(base)
+}
+
+deser_digit(c: char) -> int = match "{c}" {
+    "0" -> 0
+    "1" -> 1
+    "2" -> 2
+    "3" -> 3
+    "4" -> 4
+    "5" -> 5
+    "6" -> 6
+    "7" -> 7
+    "8" -> 8
+    "9" -> 9
+    _ -> -1
+}
+
+deser_parse_line(s: str) -> int = {
+    n mut:= 0
+    ok mut:= false
+    for c in chars(s) {
+        d := deser_digit(c)
+        if d >= 0 {
+            n = n * 10 + d
+            ok = true
+        }
+    }
+    if ok && n > 0 { n } else { 1 }
+}
+
+-- v12.5.0 experimental (#139): unsafe deserialization calls in Python source and notebooks.
+pub ais212(path: str, text: str) -> vec<Finding> = {
+    out := no_findings()
+    if has_skip(text, "AIS212") || deser_is_test_path(path) {
+        out
+    } else {
+        ext := to_lower(path_extension(path))
+        if ext != "py" && ext != "ipynb" {
+            out
+        } else {
+            hits := unsafe_deser_hits(path, text)
+            i mut:= 0
+            while i < len(hits) {
+                parts := split(hits[i], "|")
+                if len(parts) >= 4 {
+                    line := deser_parse_line(parts[0])
+                    sev_str := parts[1]
+                    loader := parts[2]
+                    detail := parts[3]
+                    sev := if sev_str == "MEDIUM" { Severity.Medium } else { Severity.High }
+                    tier := if sev_str == "MEDIUM" { "constant local path" } else { "untrusted or dynamic input" }
+                    push(out, make_finding(
+                        "AIS212",
+                        sev,
+                        "4.2",
+                        "AML.T0010.001",
+                        path,
+                        line,
+                        "Unsafe deserialization via " ++ loader ++ " (" ++ detail ++ ", " ++ tier ++ ") (experimental)"
+                    ))
+                }
+                i = i + 1
+            }
+            out
+        }
+    }
+}
+
 pub scan_model(path, text) -> vec<Finding> = {
     a := concat_findings(ais202(path, text), ais203(path, text))
     b := concat_findings(a, ais204(path, text))
@@ -275,7 +358,8 @@ pub scan_model(path, text) -> vec<Finding> = {
     e := concat_findings(d, ais210(path, text))
     f := concat_findings(e, ais205(path, text))
     g := concat_findings(f, ais206(path, text))
-    concat_findings(g, ais207(path, text))
+    h := concat_findings(g, ais207(path, text))
+    concat_findings(h, ais212(path, text))
 }
 
 test "ais203 trust_remote_code" = {
@@ -467,4 +551,39 @@ test "ais210 respects skip" = {
         "# lacan:skip=AIS210:lab\nextract logits for distillation at scale\n"
     )
     assert_eq(len(fs), 0)
+}
+
+test "ais212 pickle high from param" = {
+    fs := ais212("app.py", "import pickle\ndef f(p):\n    return pickle.load(open(p, 'rb'))\n")
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS212")
+    assert_eq(fs[0].line, 3)
+}
+
+test "ais212 pickle medium local path" = {
+    fs := ais212("app.py", "import pickle\nwith open('local.pkl', 'rb') as f:\n    obj = pickle.load(f)\n")
+    assert_eq(len(fs), 1)
+    assert_eq(fs[0].id, "AIS212")
+    assert_eq(fs[0].line, 3)
+}
+
+test "ais212 guarded allow_pickle clean" = {
+    src := "import cloudpickle\ndef load(p, allow_pickle=False):\n    if not allow_pickle:\n        raise ValueError('no')\n    return cloudpickle.load(open(p, 'rb'))\n"
+    assert_eq(len(ais212("saving.py", src)), 0)
+}
+
+test "ais212 torch weights_only clean" = {
+    assert_eq(len(ais212("m.py", "import torch\nx = torch.load('ckpt.pt', weights_only=True)\n")), 0)
+}
+
+test "ais212 numpy without pickle clean" = {
+    assert_eq(len(ais212("a.py", "import numpy as np\nx = np.load('arr.npy')\ny = np.load('arr.npy', allow_pickle=False)\n")), 0)
+}
+
+test "ais212 test path skipped" = {
+    assert_eq(len(ais212("tests/test_load.py", "import pickle\npickle.loads(data)\n")), 0)
+}
+
+test "ais212 respects skip" = {
+    assert_eq(len(ais212("app.py", "# lacan:skip=AIS212:demo\nimport pickle\npickle.loads(data)\n")), 0)
 }

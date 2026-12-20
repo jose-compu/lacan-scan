@@ -41,6 +41,7 @@ pub rule_short_description(id: str) -> str = {
     else if id == "AIS209" { "Safety-stripping or obedience fine-tune content" }
     else if id == "AIS210" { "Script harvests model outputs at scale" }
     else if id == "AIS211" { "Safetensors change confined to a few tensors" }
+    else if id == "AIS212" { "Unsafe deserialization call in Python source or notebook" }
     else if id == "AIS301" { "LLM output reaches eval, exec, or a shell" }
     else if id == "AIS302" { "Guardrail is a keyword blocklist only" }
     else if id == "AIS303" { "Logprobs enabled (extraction risk)" }
@@ -100,6 +101,7 @@ pub rule_full_description(id: str) -> str = {
     else if id == "AIS209" { "Fine-tune content suggests safety stripping or obedience training." }
     else if id == "AIS210" { "A script harvests model outputs at scale, which suggests distillation or logit extraction." }
     else if id == "AIS211" { "A safetensors change is confined to a few tensors." }
+    else if id == "AIS212" { "Python source or a notebook calls pickle, dill, cloudpickle, joblib.load, numpy.load with allow_pickle=True, or torch.load without weights_only=True without an opt-in guard. Experimental: reported but never fails the job." }
     else if id == "AIS301" { "In the same function, a value from an LLM reaches eval, exec, or a shell." }
     else if id == "AIS302" { "A guardrail appears to be only a keyword blocklist." }
     else if id == "AIS303" { "Logprobs or top_logprobs are enabled, which helps model extraction." }

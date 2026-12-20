@@ -3,6 +3,7 @@
 //! Crisp `extern rust` only accepts scalar / `vec<{float,int,str,bool}>` signatures.
 
 mod artifacts;
+mod deser;
 mod flow;
 mod model_load;
 mod prompt;
@@ -11,6 +12,7 @@ pub use artifacts::{
     chat_template_issue, gguf_chat_templates, gguf_header_issue, model_format_issue,
     safetensors_diff_issue, safetensors_header_issue,
 };
+pub use deser::unsafe_deser_hits;
 pub use flow::llm_sink_line;
 pub use model_load::{hf_trust_remote_code_lines, hf_unpinned_from_pretrained_lines};
 pub use prompt::prompt_sink_line;

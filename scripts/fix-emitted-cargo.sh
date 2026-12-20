@@ -182,6 +182,7 @@ for p in sorted(src.rglob("*.rs")):
     else:
         # inside text.rs bare calls resolve locally, except nothing to do
         pass
+    s = re.sub(r"crate::text::char_slice\((?!&)([A-Za-z_]\w*),", r"crate::text::char_slice(&\1,", s)
     s = s.replace("use crate::CrispError;\n", "")
     if p != src / "main.rs" and "CrispError" in s:
         s = "use crate::CrispError;\n" + s
