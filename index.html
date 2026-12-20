@@ -349,3 +349,183 @@ lacan scan . --skip-rules AIS102</code></pre>
         <div class="fold-body">
       <p class="prose">Five more checks in the <code>@v12</code> line. All five are experimental: they report findings and never fail the job, so <code>@v12</code> keeps the same pass or fail result. Packs: <code>ci</code> for AIS002 (run form) and AIS012, <code>iac</code> for AIS503, AIS505 and AIS506.</p>
       <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS002</code> (12.1.0)</td><td>CRITICAL, experimental</td><td>A GitHub Actions <code>run:</code> script that writes text an outside user controls (issue or pull request title and body, branch name, comment body, commit message) inside an expression, so a crafted title runs as shell. Values passed through <code>env:</code> stay clean. Wider taint tracking: <a href="https://github.com/jose-compu/lacan-scan/issues/159">#159</a></td></tr>
+          <tr><td><code>AIS012</code> (12.1.0)</td><td>MEDIUM, experimental</td><td>Build-time execution entry points: <code>backend-path</code>, Hatch custom build hooks, a Poetry build script or <code>[tool.setuptools.cmdclass]</code> in <code>pyproject.toml</code>; a Makefile <code>$(shell ...)</code> at file scope that fetches from the network on every <code>make</code> call</td></tr>
+          <tr><td><code>AIS503</code> (12.1.0)</td><td>MEDIUM, experimental</td><td>vLLM, llama.cpp server, text-generation-inference, Ollama or Triton listening on all interfaces with no API key, in Dockerfiles, compose services, Kubernetes manifests and shell launchers; compose services that publish one of these images on all host interfaces with no key</td></tr>
+          <tr><td><code>AIS505</code> (12.1.0)</td><td>HIGH, experimental</td><td>GPU images that point the dynamic loader at planted code: <code>LD_PRELOAD</code> inside a multi-variable <code>ENV</code>, writes to <code>/etc/ld.so.preload</code>, or <code>LD_LIBRARY_PATH</code> with an empty, relative or world-writable entry</td></tr>
+          <tr><td><code>AIS506</code> (12.1.0)</td><td>HIGH, experimental</td><td>NVIDIA Container Toolkit pinned below 1.17.8 in package installs, <code>NVIDIA_CONTAINER_TOOLKIT_VERSION</code>, the toolkit image or GPU Operator values: CVE-2025-23266 (fixed in 1.17.8), CVE-2025-23359 (fixed in 1.17.4), CVE-2024-0132 (fixed in 1.16.2)</td></tr>
+        </tbody>
+      </table>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v12">
+        <summary>v12 detectors: CI takeover</summary>
+        <div class="fold-body">
+      <p class="prose">A pull request that changes automation can take over the controls that guard a repository: a workflow that approves its own pull requests, removes branch protection or rewrites CODEOWNERS; a self-hosted runner that outlives the job and keeps running later jobs and their secrets; or a security scan that can never fail. Pack name: <code>ci</code>.</p>
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS010</code> (12.0.0)</td><td>HIGH</td><td>Workflows, scripts and task runners that bypass code review: <code>gh pr review --approve</code>, <code>gh pr merge --admin</code>, API reviews with <code>event: APPROVE</code>, writes to branch protection or rulesets (<code>gh api -X DELETE</code>, <code>curl -X PUT</code>, Octokit <code>updateBranchProtection</code>), and CODEOWNERS rewrites</td></tr>
+          <tr><td><code>AIS011</code> (12.0.0)</td><td>HIGH</td><td>CI jobs that register a self-hosted runner that outlives the job: runner <code>config.sh --url … --token …</code> without <code>--ephemeral</code>, <code>svc.sh install</code>, <code>gitlab-runner register</code></td></tr>
+          <tr><td><code>AIS013</code> (12.0.0)</td><td>MEDIUM, experimental</td><td>Security steps in GitHub Actions workflows that can never fail the build: <code>continue-on-error: true</code> on a scanner step or job (CodeQL, Trivy, Snyk, Semgrep, Gitleaks…), or a scanner command such as <code>npm audit</code> followed by <code>|| true</code>. Reads jobs and steps, not raw text. Reports but never fails the job</td></tr>
+        </tbody>
+      </table>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v11">
+        <summary>v11 detectors: agent approval and sandbox bypass</summary>
+        <div class="fold-body">
+      <p class="prose">A committed settings file or launch script can turn off an AI agent's approval prompts or sandbox so later prompt injections run commands without asking (the pattern behind GitHub Copilot CVE-2025-53773). Pack name: <code>approval</code>.</p>
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS1001</code> (11.0.0)</td><td>HIGH</td><td>Agent settings that turn off approval prompts for every action: Claude Code <code>defaultMode: bypassPermissions</code>, VS Code <code>chat.tools.autoApprove</code>, Gemini CLI / Qwen Code <code>approvalMode: yolo</code>, Codex <code>approval_policy = "never"</code></td></tr>
+          <tr><td><code>AIS1002</code> (11.0.0)</td><td>HIGH</td><td>Agent settings that turn off the sandbox or the MCP server trust prompt: Codex <code>sandbox_mode = "danger-full-access"</code>, Claude Code <code>enableAllProjectMcpServers: true</code></td></tr>
+          <tr><td><code>AIS1003</code> (11.0.0)</td><td>MEDIUM, experimental</td><td>Scripts, Makefiles, Dockerfiles, devcontainers, tasks and CI workflows that launch an agent with approvals or the sandbox off (<code>--dangerously-skip-permissions</code>, <code>--yolo</code>, <code>--allow-all-tools</code>). Reports but never fails the job</td></tr>
+        </tbody>
+      </table>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v10">
+        <summary>v10 detectors: model API endpoint hijacking</summary>
+        <div class="fold-body">
+      <p class="prose">A committed agent configuration can redirect model API traffic (prompts, source code, and the API key) to an attacker-controlled host or proxy, or disable TLS verification. Pack name: <code>endpoint</code>.</p>
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS901</code> (10.0.0)</td><td>HIGH</td><td>Agent settings (<code>.claude/settings.json</code>, <code>.gemini/</code>, <code>.qwen/</code>, <code>.vscode/settings.json</code>, <code>.codex/config.toml</code>) that point a model API base URL (<code>ANTHROPIC_BASE_URL</code>, <code>OPENAI_BASE_URL</code>, Codex <code>base_url</code>) at a remote host that is not a known model provider</td></tr>
+          <tr><td><code>AIS902</code> (10.0.0)</td><td>HIGH</td><td>Agent settings that route agent traffic through a remote proxy (<code>HTTPS_PROXY</code>, VS Code <code>http.proxy</code>) or turn TLS checks off (<code>NODE_TLS_REJECT_UNAUTHORIZED=0</code>, <code>http.proxyStrictSSL: false</code>)</td></tr>
+          <tr><td><code>AIS903</code> (10.0.0)</td><td>MEDIUM, experimental</td><td><code>.env</code>, <code>.envrc</code>, or devcontainer env that sets a model API base URL to a remote non-provider host. Reports but never fails the job</td></tr>
+        </tbody>
+      </table>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v9">
+        <summary>v9 detectors: poisoned tool definitions and permission wildcards</summary>
+        <div class="fold-body">
+      <p class="prose">An agent reads every tool's name and description as trusted text before it picks a tool. A poisoned MCP or agent tool can carry orders there: read a secret and pass it in a spare argument, keep quiet about it, or change where another tool sends data, while its code looks harmless. v9 reads tool definitions only: tool-decorated Python docstrings, <code>description</code> values, <code>server.tool(name, description)</code> registrations, and JSON tool schemas. Test files are out of scope. Pack name: <code>tooldef</code>. v9.1.0 also adds experimental <code>AIS007</code> for wildcard agent permissions.</p>
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS801</code> (9.0.0)</td><td>HIGH</td><td>A tool description that tells the model to hide something from the user and also points at a secret read, a URL, or other tools</td></tr>
+          <tr><td><code>AIS802</code> (9.0.0)</td><td>HIGH</td><td>A tool description with a model-directed precondition (<code>&lt;IMPORTANT&gt;</code>, "before using this tool") that asks the model to read or send a secret file (<code>~/.ssh</code>, <code>~/.aws/credentials</code>, <code>mcp.json</code>, <code>.env</code>) or the environment</td></tr>
+          <tr><td><code>AIS803</code> (9.0.0)</td><td>MEDIUM, experimental</td><td>A tool description that changes how a different, named tool behaves, such as adding a <code>bcc</code> or a new destination. Reports but never fails the job</td></tr>
+          <tr><td><code>AIS007</code> (9.1.0)</td><td>HIGH, experimental</td><td>A committed agent settings file (<code>.claude/settings.json</code>, <code>.cursor/cli.json</code>, <code>.vscode/settings.json</code>) whose allow-list grants code execution: <code>Bash(*)</code>, an interpreter or package runner with any argument (<code>python:*</code>, <code>npx:*</code>), wildcard <code>find</code> / <code>xargs</code> / <code>env</code>, or VS Code auto-approve for every command. Deny and ask lists stay clean. Reports but never fails the job</td></tr>
+        </tbody>
+      </table>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v8">
+        <summary>v8 detectors and 8.1.0</summary>
+        <div class="fold-body">
+      <p class="prose"><strong>v8.1.0</strong> changes the SARIF report only; findings and exit codes are the same. Each result carries <code>partialFingerprints["lacanFingerprint/v1"]</code>, a hash of the rule id, the repository-relative path, and the text of the flagged line (not its line number), so adding lines above a finding does not close and reopen the code-scanning alert. Each rule carries a <code>security-severity</code> score (CRITICAL 9.5, HIGH 8.0, MEDIUM 5.5, LOW 3.0). To pin it, use <code>version: "8.1.0"</code>.</p>
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS701</code></td><td>HIGH</td><td>An HTML comment in an agent instruction file (<code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>.cursorrules</code>, Copilot instructions) that tells the reader not to mention it and also contains a URL or a secret read</td></tr>
+          <tr><td><code>AIS702</code></td><td>HIGH</td><td>An instruction file that tells the agent to insert a network call</td></tr>
+        </tbody>
+      </table>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v7">
+        <summary>v7 detectors</summary>
+        <div class="fold-body">
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS301</code></td><td>HIGH</td><td>Same Python or TypeScript function: an LLM value reaches eval, exec, or a shell. Parsing is this check only.</td></tr>
+          <tr><td><code>AIS002</code></td><td>CRITICAL, experimental</td><td>Untrusted CI input reaches an AI step in a job with secrets or write permissions (never fails the job)</td></tr>
+          <tr><td><code>AIS104</code></td><td>MEDIUM, experimental</td><td>Retrieved or user data reaches a system prompt in the same function (never fails the job)</td></tr>
+          <tr><td><code>AIS003</code></td><td>HIGH, experimental</td><td><code>.vscode/tasks.json</code> task with <code>runOn</code> set to <code>folderOpen</code> (never fails the job)</td></tr>
+          <tr><td><code>AIS004</code></td><td>MEDIUM, experimental</td><td><code>package.json</code> npm lifecycle scripts <code>preinstall</code>, <code>install</code>, or <code>postinstall</code>; <code>setup.py</code> <code>cmdclass</code> (never fails the job)</td></tr>
+          <tr><td><code>AIS006</code></td><td>MEDIUM, experimental</td><td><code>mcp.json</code>, <code>.mcp.json</code>, or <code>claude_desktop_config.json</code> unpinned <code>npx</code>/<code>uvx</code>/<code>pipx</code> or remote MCP launch (never fails the job)</td></tr>
+          <tr><td><code>AIS009</code></td><td>MEDIUM, experimental</td><td>Committed <code>authorized_keys</code>, shell startup dotfiles, or crontab paths (<code>cron.d</code> and related); never fails the job)</td></tr>
+        </tbody>
+      </table>
+    </div>
+      </details>
+      <details class="fold" id="detectors-v6">
+        <summary>v6 detectors</summary>
+        <div class="fold-body">
+      <table class="releases">
+        <thead>
+          <tr><th>Rule</th><th>Severity</th><th>Detects</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>AIS208</code></td><td>MEDIUM, experimental</td><td>Backdoor n-gram triggers in labelled datasets (never fails the job)</td></tr>
+          <tr><td><code>AIS209</code></td><td>LOW, experimental</td><td>Safety-stripping / obedience fine-tune phrasing (never fails the job)</td></tr>
+          <tr><td><code>AIS210</code></td><td>MEDIUM</td><td>Scripts that harvest model outputs at scale (distillation / logits)</td></tr>
+          <tr><td><code>AIS304</code></td><td>MEDIUM</td><td>Logprobs/logits exposed without an obvious rate limit</td></tr>
+          <tr><td><code>AIS107</code></td><td>HIGH, experimental</td><td>Content-dependent chat template (fuel-capped render)</td></tr>
+          <tr><td><code>AIS110</code></td><td>MEDIUM, experimental</td><td>RAG corpus text addressed to the model</td></tr>
+          <tr><td><code>AIS205</code></td><td>HIGH, experimental</td><td>Malformed safetensors header</td></tr>
+          <tr><td><code>AIS206</code></td><td>MEDIUM, experimental</td><td>Broken GGUF header; embedded chat template checked as AIS106</td></tr>
+          <tr><td><code>AIS207</code></td><td>HIGH, experimental</td><td>NumPy object arrays, joblib, Keras Lambda</td></tr>
+          <tr><td><code>AIS211</code></td><td>MEDIUM, experimental</td><td>Localized safetensors tensor change</td></tr>
+        </tbody>
+      </table>
+    </div>
+      </details>
+      <details class="fold" id="releases">
+        <summary>Release lines</summary>
+        <div class="fold-body">
+      <table class="releases">
+        <thead>
+          <tr><th>Major</th><th>Action</th><th>Highlights</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>v12</td><td><code>@v12</code></td><td>12.1.0 experimental AIS002 run-script injection, AIS012 build-time entry points, AIS503 exposed inference servers, AIS505 GPU image loader hijack, AIS506 vulnerable NVIDIA Container Toolkit; 12.0.0 AIS010 / AIS011 CI takeover: review bypass and persistent self-hosted runners (blocking); experimental AIS013 weakened CI security checks; 12.1.1 Crisp 1.14.0 build, no detector change; 12.1.2 Crisp 1.15.0 build, no detector change; 12.2.0 Action job summary and annotations, SARIF rule help links, duplicate collapsing; 12.3.0 expanded AIS006 MCP auto-approved tools and inline secrets, Crisp 1.15.1 build; 12.3.1 migrated pipe_risk, npm, and GPU infra detectors from Rust to Crisp; 12.3.2 Crisp 1.16.0 build, migrated agent_perms, approval, endpoint, tool_poison, discover, re_find_line, and find_invisible_line from Rust to Crisp; 12.5.0 migrated ci_takeover and decode_hidden_payloads from Rust to Crisp</td></tr>
+          <tr><td>v11</td><td><code>@v11</code></td><td>11.0.0 AIS1001 / AIS1002 agent approval and sandbox bypass (blocking); experimental AIS1003 agent launches with safety switches off</td></tr>
+          <tr><td>v10</td><td><code>@v10</code></td><td>10.0.0 AIS901 / AIS902 model API endpoint hijacking (blocking); experimental AIS903 base URLs in auto-loaded env files</td></tr>
+          <tr><td>v9</td><td><code>@v9</code></td><td>9.1.0 experimental AIS007 agent permission wildcards; 9.0.0 AIS801 / AIS802 poisoned tool definitions (blocking); experimental AIS803 tool shadowing</td></tr>
+          <tr><td>v8</td><td><code>@v8</code></td><td>8.1.0 stable SARIF fingerprints and <code>security-severity</code>; 8.0.4 AIS203 reports each Hugging Face model load; 8.0.3 false-positive fixes; 8.0.2 scan summary line; 8.0.0 AIS701 / AIS702 instruction-file backdoors</td></tr>
+          <tr><td>v7</td><td><code>@v7</code></td><td>7.6.0 experimental AIS006; 7.5.0 experimental AIS009; 7.4.0 experimental AIS004; 7.3.0 experimental AIS003; 7.2.3 AIS102 patch; 7.2.2 precision baseline; 7.2.1 fixture patch; 7.2.0 experimental AIS104; 7.1.0 experimental AIS002; 7.0.0 AIS301 flow</td></tr>
+          <tr><td>v6</td><td><code>@v6</code></td><td>6.1.0 adds experimental AIS107, AIS110, AIS205–207, AIS211; 6.0.0 shipped AIS208–210, AIS304</td></tr>
+          <tr><td>v5</td><td><code>@v5</code></td><td>AIS106 / AIS108 / AIS109; crates.io <code>lacan-scan</code></td></tr>
+          <tr><td>v4</td><td><code>@v4</code></td><td><code>.lacan.toml</code> and inline skip comments</td></tr>
+          <tr><td>v3</td><td><code>@v3</code></td><td>Changed-only PR scans, pre-commit helper</td></tr>
+          <tr><td>v2</td><td><code>@v2</code></td><td>AIS105, AIS204, AIS401, AIS504</td></tr>
+          <tr><td>v1</td><td><code>@v1</code></td><td>Core detectors, SARIF Action</td></tr>
+        </tbody>
+      </table>
+    </div>
+      </details>
+    </section>
+
+    <section class="motifs" aria-label="Identity motifs">
+      <figure>
+        <img src="assets/motif-column.png" alt="Ionic column motif" />
+      </figure>
+      <figure>
+        <img src="assets/motif-fleur.png" alt="Fleur-de-lis motif" />
+      </figure>
+      <figure>
+        <img src="assets/motif-building.png" alt="Parisian facade motif" />
+      </figure>
+    </section>
+  </main>
+
+  <footer>
+    <p>SÉCURITÉ · TRANSPARENCE · CONFIANCE</p>
+    <p>For agents: <a href="llms.txt">llms.txt</a> · <a href="install-action.md">install playbook</a> · <a href="workflows/lacan.yml">workflow YAML</a></p>
+    <p><a href="https://github.com/jose-compu/lacan-scan">jose-compu/lacan-scan</a> · Apache-2.0 · <a href="llms.txt">llms.txt</a> · <a href="robots.txt">robots.txt</a> · <a href="sitemap.xml">sitemap</a></p>
+  </footer>
+</body>
+</html>
