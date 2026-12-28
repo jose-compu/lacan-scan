@@ -13,6 +13,7 @@
 use finding { Finding, Severity, make_finding, has_skip, concat_findings }
 use detect.ci_takeover { ci_first_hit }
 use text { read_text }
+use detect.ci_flow { ais002_indirect }
 
 rule_finding(id, severity, topic, atlas, path, text, message) -> vec<Finding> = {
     out := new()
@@ -58,7 +59,7 @@ pub ais002_run(path, text) -> vec<Finding> = {
 
 pub scan_ci(path, text) -> vec<Finding> = {
     acc := concat_findings(concat_findings(ais010(path, text), ais011(path, text)), ais013(path, text))
-    concat_findings(concat_findings(acc, ais012(path, text)), ais002_run(path, text))
+    concat_findings(concat_findings(concat_findings(acc, ais012(path, text)), ais002_run(path, text)), ais002_indirect(path, text))
 }
 
 test "ais010 fail workflow approve" = {

@@ -14,7 +14,7 @@ fi
 
 echo "== version =="
 "$bin" --version | tee /tmp/lacan-e2e-version.txt
-grep -F 'lacan 12.5.0' /tmp/lacan-e2e-version.txt
+grep -F 'lacan 12.6.0' /tmp/lacan-e2e-version.txt
 
 echo "== help =="
 help_out="$("$bin" --help)"
@@ -220,6 +220,23 @@ for d in "$root"/fixtures/AIS212/pass/*; do
   out="$("$bin" scan "$d" --fail-on LOW --output cli)"
   if printf '%s\n' "$out" | grep -F 'Check: AIS212' >/dev/null; then
     echo "unexpected AIS212 in $d" >&2
+    exit 1
+  fi
+done
+
+echo "== AIS002 indirect CI flows (v12.6.0, #159) =="
+for d in "$root"/fixtures/AIS002/fail/indirect-*; do
+  out="$("$bin" scan "$d" --rules AIS002 --fail-on LOW --output cli)"
+  printf '%s\n' "$out" | grep -F 'Check: AIS002' >/dev/null
+  "$bin" scan "$d" --rules AIS002 --fail-on LOW --output cli >/dev/null
+done
+"$bin" scan "$root/fixtures/AIS002/fail/indirect-env" --rules AIS002 --output cli | grep -F 'Severity: CRITICAL' >/dev/null
+"$bin" scan "$root/fixtures/AIS002/fail/indirect-step-output" --rules AIS002 --output cli | grep -F 'Severity: MEDIUM' >/dev/null
+"$bin" scan "$root/fixtures/AIS002/fail/indirect-github-script" --rules AIS002 --output cli | grep -F 'Severity: HIGH' >/dev/null
+for d in "$root"/fixtures/AIS002/pass/indirect-* "$root/fixtures/AIS002/pass/.github"; do
+  out="$("$bin" scan "$d" --rules AIS002 --fail-on LOW --output cli)"
+  if printf '%s\n' "$out" | grep -F 'Check: AIS002' >/dev/null; then
+    echo "unexpected AIS002 in $d" >&2
     exit 1
   fi
 done

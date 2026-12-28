@@ -1,0 +1,12 @@
+name: reusable
+on:
+  workflow_call:
+    inputs:
+      title:
+        required: true
+        type: string
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ inputs.title }}"

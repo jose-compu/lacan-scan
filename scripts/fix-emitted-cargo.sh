@@ -95,7 +95,9 @@ import pathlib, re, sys
 src = pathlib.Path(sys.argv[1])
 FUNCS = ["read_text", "write_file", "collapse_findings", "resolve_config_text",
          "scan_path", "scan_path_with_stats", "emit_reports", "emit_github",
-         "unscanned_reason", "read_bytes_probe"]
+         "unscanned_reason", "read_bytes_probe",
+         "cf_resolve", "cf_steps", "cf_analyze_job", "cf_analyze", "cf_call",
+         "ais002_indirect", "scan_ci", "run_detectors"]
 
 def match_paren(s, i):
     # s[i] == '(' ; return index of matching ')' skipping string/char literals
@@ -150,6 +152,14 @@ def unwrap_ok(s, fname):
     if k < 0: raise SystemExit("no Ok wrapper in " + fname)
     close = match_paren(body, k + 2)
     body = body[:k] + body[k+3:close] + body[close+1:]
+    # New indirect-flow functions also wrap early returns in Ok(...).
+    if fname.startswith("cf_") or fname in ("ais002_indirect", "scan_ci", "run_detectors"):
+        while True:
+            mm = re.search(r"return Ok\(", body)
+            if not mm: break
+            a = mm.end() - 3
+            close = match_paren(body, mm.end() - 1)
+            body = body[:a] + body[a+3:close] + body[close+1:]
     return s[:m.start()] + new_sig + body + s[j+1:]
 
 def strip_q(s):
@@ -186,6 +196,8 @@ for p in sorted(src.rglob("*.rs")):
     s = s.replace("use crate::CrispError;\n", "")
     if p != src / "main.rs" and "CrispError" in s:
         s = "use crate::CrispError;\n" + s
+    if p == src / "detect" / "ci_flow.rs":
+        s = s.replace("pub fr_found: Vec<Finding>", "pub fr_found: Vec<crate::finding::Finding>")
     if s != orig:
         p.write_text(s)
 

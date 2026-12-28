@@ -24,7 +24,7 @@ type OptStr = {
     val: str
 }
 
-type YamlTree = {
+pub type YamlTree = {
     parents: vec<int>
     keys: vec<str>
     items: vec<bool>
@@ -159,8 +159,8 @@ trim_end_ws(s: str) -> str = {
 
 -- Join backslash-continued lines; keep the 1-based first line number.
 logical_lines(text: str) -> LineList = {
-    nums := new()
-    texts := new()
+    nums := new_int_vec()
+    texts := new_str_vec()
     raw_lines := lines(text)
     n := len(raw_lines)
     has_cur mut:= false
@@ -1213,6 +1213,17 @@ build_entry_hit(path: str, text: str) -> CiHit = {
         no_hit()
     }
 }
+
+pub cf_parse(text: str) -> YamlTree = parse_yaml(text)
+
+pub cf_untrusted(inner: str) -> str = {
+    field := extract_untrusted_field(inner)
+    "{field}"
+}
+
+pub cf_eligible(path: str) -> bool = ci_file(path) && github_workflow(norm(path))
+
+pub cf_excluded(path: str) -> bool = test_or_docs_path(norm(path))
 
 -- ---------------------------------------------------------------- public surface
 

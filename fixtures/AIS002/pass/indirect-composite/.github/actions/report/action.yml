@@ -1,0 +1,11 @@
+name: report
+description: Report a value
+inputs:
+  title:
+    description: Value to report
+    required: true
+runs:
+  using: composite
+  steps:
+    - run: echo "${{ inputs.title }}"
+      shell: bash

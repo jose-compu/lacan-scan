@@ -1,0 +1,9 @@
+name: indirect
+on: pull_request_target
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/report
+        with:
+          title: ${{ github.event.issue.number }}

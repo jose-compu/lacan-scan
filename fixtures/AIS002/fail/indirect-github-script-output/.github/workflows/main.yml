@@ -1,0 +1,16 @@
+name: indirect
+on: pull_request_target
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - id: prepare
+        uses: actions/github-script@v7
+        env:
+          TITLE: ${{ github.event.issue.title }}
+        with:
+          script: |
+            core.setOutput('title', process.env.TITLE);
+      - uses: actions/github-script@v7
+        with:
+          script: console.log("${{ steps.prepare.outputs.title }}");

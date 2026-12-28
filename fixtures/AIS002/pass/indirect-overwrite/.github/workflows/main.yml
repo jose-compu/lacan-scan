@@ -1,0 +1,11 @@
+name: indirect
+on: pull_request_target
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TITLE: ${{ github.event.issue.title }}
+        run: echo "TITLE=$TITLE" >> "$GITHUB_ENV"
+      - run: echo "TITLE=constant" >> "$GITHUB_ENV"
+      - run: echo "${{ env.TITLE }}"
