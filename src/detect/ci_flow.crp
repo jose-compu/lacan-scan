@@ -1,0 +1,1352 @@
+-- AIS002 indirect flows (v12.6.0, #159), experimental and non-blocking.
+-- Follows untrusted event data through GITHUB_ENV, step and job outputs,
+-- local reusable workflows and composite actions, and actions/github-script.
+
+use finding { Finding, Severity, make_finding, has_skip, no_findings, concat_findings }
+use detect.ci_takeover { YamlTree, cf_parse, cf_untrusted, cf_eligible, cf_excluded }
+use text { char_slice, char_find_from, re_is_match, read_text }
+
+pub type FlowLines = {
+    fl_nums: vec<int>
+    fl_texts: vec<str>
+}
+
+pub type FlowResult = {
+    fr_found: vec<Finding>
+    fr_exports: str
+}
+
+cf_strs() -> vec<str> = new()
+cf_ints() -> vec<int> = new()
+cf_ch(n: int) -> str = match from_code(n) { some(c) -> "{c}" none -> "" }
+cf_sep() -> str = cf_ch(1)
+
+cf_word(u: int) -> bool = (u >= 48 && u <= 57) || (u >= 65 && u <= 90) || (u >= 97 && u <= 122) || u == 95
+cf_ref(u: int) -> bool = cf_word(u) || u == 46 || u == 45
+
+cf_sub(s: str, lo: int, hi: int) -> str = {
+    cs := chars(s)
+    char_slice(cs, lo, hi)
+}
+
+cf_before(s: str, sep: str) -> str = {
+    p := char_find_from(s, sep, 0)
+    cs := chars(s)
+    if p < 0 { "{s}" } else { char_slice(cs, 0, p) }
+}
+
+cf_after(s: str, sep: str) -> str = {
+    p := char_find_from(s, sep, 0)
+    cs := chars(s)
+    if p < 0 { "" } else { char_slice(cs, p + len(chars(sep)), len(cs)) }
+}
+
+-- Taint maps are newline-separated key/source pairs.
+cf_get_taint(m: str, key: str) -> str = {
+    k := to_lower(key)
+    sep := cf_sep()
+    for entry in lines(m) {
+        e := "{entry}"
+        if cf_before(e, sep) == k {
+            v := cf_after(e, sep)
+            return "{v}"
+        }
+    }
+    ""
+}
+
+cf_set(m: str, key: str, val: str) -> str = {
+    k := to_lower(key)
+    sep := cf_sep()
+    out := cf_strs()
+    for entry in lines(m) {
+        e := "{entry}"
+        if e != "" && cf_before(e, sep) != k {
+            push(out, "{e}")
+        }
+    }
+    if val != "" && k != "" {
+        push(out, "{k}{sep}{val}")
+    }
+    join(out, "\n")
+}
+
+cf_merge(a: str, b: str) -> str = {
+    out mut:= "{a}"
+    sep := cf_sep()
+    for entry in lines(b) {
+        e := "{entry}"
+        if e != "" {
+            k := cf_before(e, sep)
+            v := cf_after(e, sep)
+            out = cf_set(out, k, v)
+        }
+    }
+    "{out}"
+}
+
+cf_select(m: str, prefix: str, replacement: str) -> str = {
+    out := cf_strs()
+    sep := cf_sep()
+    p := to_lower(prefix)
+    for entry in lines(m) {
+        e := "{entry}"
+        k := cf_before(e, sep)
+        if starts_with(k, p) {
+            rest := cf_sub(k, len(chars(p)), len(chars(k)))
+            v := cf_after(e, sep)
+            push(out, "{replacement}{rest}{sep}{v}")
+        }
+    }
+    join(out, "\n")
+}
+
+cf_remove_prefix(m: str, prefix: str) -> str = {
+    out := cf_strs()
+    sep := cf_sep()
+    for entry in lines(m) {
+        e := "{entry}"
+        if e != "" && !starts_with(cf_before(e, sep), prefix) {
+            push(out, "{e}")
+        }
+    }
+    join(out, "\n")
+}
+
+-- ---------------------------------------------------------------- YAML access
+
+cf_trees() -> vec<YamlTree> = new()
+
+cf_tree(text: str) -> vec<YamlTree> = {
+    out := cf_trees()
+    push(out, cf_parse(text))
+    out
+}
+
+
+cf_node(ys: vec<YamlTree>, parent: int, key: str) -> int = {
+    y := ys[0]
+    if parent < 0 { return -1 }
+    ps := y.parents
+    ks := y.keys
+    its := y.items
+    i mut:= 0
+    while i < len(ps) {
+        if ps[i] == parent && !its[i] && ks[i] == key {
+            return i
+        }
+        i = i + 1
+    }
+    -1
+}
+
+cf_children(ys: vec<YamlTree>, parent: int) -> vec<int> = {
+    y := ys[0]
+    out := cf_ints()
+    if parent < 0 { return out }
+    ps := y.parents
+    i mut:= 0
+    while i < len(ps) {
+        if ps[i] == parent { push(out, i) }
+        i = i + 1
+    }
+    out
+}
+
+cf_key(ys: vec<YamlTree>, n: int) -> str = {
+    y := ys[0]
+    if n < 0 { return "" }
+    ks := y.keys
+    k := ks[n]
+    "{k}"
+}
+
+cf_val(ys: vec<YamlTree>, n: int) -> str = {
+    y := ys[0]
+    if n < 0 { return "" }
+    vs := y.values
+    v := vs[n]
+    "{v}"
+}
+
+cf_prop(y: vec<YamlTree>, parent: int, key: str) -> str = cf_val(y, cf_node(y, parent, key))
+
+cf_content(ys: vec<YamlTree>, n: int) -> FlowLines = {
+    y := ys[0]
+    cf_line_nums := cf_ints()
+    cf_content_values := cf_strs()
+    if n < 0 { return FlowLines { fl_nums: cf_line_nums, fl_texts: cf_content_values } }
+    bs := y.block_starts
+    bc := y.block_counts
+    bl := y.blk_lines
+    bt := y.blk_texts
+    vs := y.values
+    ls := y.lines
+    ks := y.keys
+    if bc[n] > 0 {
+        j mut:= 0
+        while j < bc[n] {
+            push(cf_line_nums, bl[bs[n] + j])
+            t := bt[bs[n] + j]
+            push(cf_content_values, "{t}")
+            j = j + 1
+        }
+    } else {
+        if vs[n] != "" {
+            push(cf_line_nums, ls[n])
+            v := vs[n]
+            push(cf_content_values, "{v}")
+        }
+        ps := y.parents
+        its := y.items
+        i mut:= n + 1
+        while i < len(ps) {
+            if ps[i] == n && ks[i] == "" && !its[i] && vs[i] != "" {
+                push(cf_line_nums, ls[i])
+                v := vs[i]
+                push(cf_content_values, "{v}")
+            }
+            i = i + 1
+        }
+    }
+    FlowLines { fl_nums: cf_line_nums, fl_texts: cf_content_values }
+}
+
+cf_text(y: vec<YamlTree>, n: int) -> str = {
+    c := cf_content(y, n)
+    ts := c.fl_texts
+    join(ts, "\n")
+}
+
+cf_descendants_text(ys: vec<YamlTree>, n: int) -> str = {
+    y := ys[0]
+    if n < 0 { return "" }
+    ps := y.parents
+    ks := y.keys
+    vs := y.values
+    bs := y.block_starts
+    bc := y.block_counts
+    bt := y.blk_texts
+    included := [n]
+    out := cf_strs()
+    i mut:= n
+    while i < len(ps) {
+        if i == n || (ps[i] in included) {
+            if i != n { push(included, i) }
+            k := ks[i]
+            v := vs[i]
+            push(out, "{k}: {v}")
+            j mut:= 0
+            while j < bc[i] {
+                t := bt[bs[i] + j]
+                push(out, "{t}")
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+    join(out, "\n")
+}
+
+-- ---------------------------------------------------------------- expressions
+
+cf_open() -> str = {
+    o := cf_ch(123)
+    "$" ++ o ++ o
+}
+cf_close() -> str = {
+    c := cf_ch(125)
+    c ++ c
+}
+
+cf_expressions(s: str) -> vec<str> = {
+    out := cf_strs()
+    if !contains(s, cf_open()) { return out }
+    cs := chars(s)
+    n := len(cs)
+    i mut:= 0
+    while i + 2 < n {
+        if code(cs[i]) == 36 && code(cs[i + 1]) == 123 && code(cs[i + 2]) == 123 {
+            j mut:= i + 3
+            while j + 1 < n && !(code(cs[j]) == 125 && code(cs[j + 1]) == 125) {
+                j = j + 1
+            }
+            if j + 1 < n {
+                push(out, char_slice(cs, i + 3, j))
+                i = j + 2
+            } else {
+                i = n
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    out
+}
+
+-- Normalize bracket access such as steps['build'].outputs to dotted access,
+-- and drop other quoted literals so text inside format strings is not a source.
+cf_normalize(inner: str) -> str = {
+    cs := chars(inner)
+    n := len(cs)
+    out := cf_strs()
+    i mut:= 0
+    while i < n {
+        u := code(cs[i])
+        if u == 91 && i + 2 < n && (code(cs[i + 1]) == 39 || code(cs[i + 1]) == 34) {
+            q := code(cs[i + 1])
+            j mut:= i + 2
+            while j < n && code(cs[j]) != q { j = j + 1 }
+            if j + 1 < n && code(cs[j + 1]) == 93 {
+                push(out, ".")
+                push(out, char_slice(cs, i + 2, j))
+                i = j + 2
+                continue
+            }
+        }
+        if u == 39 || u == 34 {
+            j mut:= i + 1
+            while j < n && code(cs[j]) != u { j = j + 1 }
+            push(out, " ")
+            i = j + 1
+            continue
+        }
+        c := cs[i]
+        push(out, "{c}")
+        i = i + 1
+    }
+    join(out, "")
+}
+
+cf_tokens(s: str) -> vec<str> = {
+    cs := chars(s)
+    n := len(cs)
+    out := cf_strs()
+    i mut:= 0
+    while i < n {
+        if cf_ref(code(cs[i])) {
+            j mut:= i + 1
+            while j < n && cf_ref(code(cs[j])) { j = j + 1 }
+            push(out, char_slice(cs, i, j))
+            i = j
+        } else {
+            i = i + 1
+        }
+    }
+    out
+}
+
+-- Returns source and, for an indirect reference, the reference after a separator.
+cf_expr_taint(inner: str, m: str, indirect_only: bool) -> str = {
+    bool_pat := "(?i)^\\s*!?\\s*(?:contains|startswith|endswith)\\s*\\("
+    if re_is_match(bool_pat, inner) { return "" }
+    if !indirect_only {
+        direct := cf_untrusted(inner)
+        if direct != "" { return "{direct}" }
+    }
+    if m == "" { return "" }
+    normalized := cf_normalize(inner)
+    sep := cf_sep()
+    for tok in cf_tokens(normalized) {
+        t := "{tok}"
+        v := cf_get_taint(m, t)
+        if v != "" {
+            source := cf_before(v, sep)
+            return "{source}{sep}{t}"
+        }
+    }
+    ""
+}
+
+cf_taint(s: str, m: str, indirect_only: bool) -> str = {
+    for e in cf_expressions(s) {
+        inner := "{e}"
+        t := cf_expr_taint(inner, m, indirect_only)
+        if t != "" { return "{t}" }
+    }
+    ""
+}
+
+-- Output mappings normally use expressions; accept a bare context reference too.
+cf_mapping_taint(s: str, m: str) -> str = {
+    t := cf_taint(s, m, false)
+    if t != "" { return "{t}" }
+    v := trim(s)
+    if !contains(v, cf_open()) && re_is_match("^(steps|env|inputs|needs|jobs|github)\\.", v) {
+        return cf_expr_taint(v, m, false)
+    }
+    ""
+}
+
+cf_source(t: str) -> str = cf_before(t, cf_sep())
+
+-- Remove GitHub expressions, leaving shell or JavaScript text.
+cf_without_expressions(s: str) -> str = {
+    if !contains(s, cf_open()) { return "{s}" }
+    cs := chars(s)
+    n := len(cs)
+    out := cf_strs()
+    i mut:= 0
+    while i < n {
+        if i + 2 < n && code(cs[i]) == 36 && code(cs[i + 1]) == 123 && code(cs[i + 2]) == 123 {
+            j mut:= i + 3
+            while j + 1 < n && !(code(cs[j]) == 125 && code(cs[j + 1]) == 125) { j = j + 1 }
+            push(out, " ")
+            i = j + 2
+        } else {
+            c := cs[i]
+            push(out, "{c}")
+            i = i + 1
+        }
+    }
+    join(out, "")
+}
+
+cf_shell_vars(s: str) -> vec<str> = {
+    clean := cf_without_expressions(s)
+    cs := chars(clean)
+    n := len(cs)
+    out := cf_strs()
+    single mut:= false
+    i mut:= 0
+    while i < n {
+        u := code(cs[i])
+        if u == 39 {
+            single = !single
+        } else if u == 36 && !single && i + 1 < n {
+            j mut:= i + 1
+            if code(cs[j]) == 123 { j = j + 1 }
+            start := j
+            while j < n && cf_word(code(cs[j])) { j = j + 1 }
+            name := char_slice(cs, start, j)
+            if to_lower(name) == "env" && j < n && code(cs[j]) == 58 {
+                k mut:= j + 1
+                while k < n && cf_word(code(cs[k])) { k = k + 1 }
+                push(out, char_slice(cs, j + 1, k))
+                i = k
+                continue
+            }
+            if name != "" { push(out, "{name}") }
+            if j > i + 1 {
+                i = j
+                continue
+            }
+        }
+        i = i + 1
+    }
+    out
+}
+
+cf_js_taint(s: str, m: str) -> str = {
+    clean := cf_without_expressions(s)
+    sep := cf_sep()
+    for entry in lines(m) {
+        e := "{entry}"
+        k := cf_before(e, sep)
+        v := cf_after(e, sep)
+        if starts_with(k, "env.") {
+            name := cf_sub(k, 4, len(chars(k)))
+            for tok in cf_tokens(clean) {
+                t := to_lower("{tok}")
+                if t == "process.env.{name}" { return "{v}" }
+            }
+            if contains(clean, "process.env['{name}']") || contains(clean, "process.env[\"{name}\"]") {
+                return "{v}"
+            }
+        } else if starts_with(k, "js.") {
+            name := cf_sub(k, 3, len(chars(k)))
+            for tok in cf_tokens(clean) {
+                if to_lower("{tok}") == name { return "{v}" }
+            }
+        }
+    }
+    ""
+}
+
+cf_runtime_taint(s: str, m: str, js: bool) -> str = {
+    t := cf_taint(s, m, false)
+    if t != "" { return cf_source(t) }
+    if js {
+        return cf_js_taint(s, m)
+    }
+    shell_names := cf_shell_vars(s)
+    shell_i mut:= 0
+    while shell_i < len(shell_names) {
+        shell_name := shell_names[shell_i]
+        shell_i = shell_i + 1
+        nm := "{shell_name}"
+        local := cf_get_taint(m, "local.{nm}")
+        if local == "@clean" { continue }
+        if local != "" { return cf_source(local) }
+        v := cf_get_taint(m, "env.{nm}")
+        if v != "" { return cf_source(v) }
+    }
+    ""
+}
+
+-- ---------------------------------------------------------------- writes to GITHUB_ENV and GITHUB_OUTPUT
+
+cf_destination(s: str) -> str = {
+    clean := cf_without_expressions(s)
+    if !contains(clean, ">") && !contains(clean, "tee") && !contains(to_lower(clean), "add-content") && !contains(to_lower(clean), "out-file") {
+        return ""
+    }
+    if contains(clean, "GITHUB_ENV") { return "env" }
+    if contains(clean, "GITHUB_OUTPUT") { return "output" }
+    ""
+}
+
+-- Name assigned by NAME=value or NAME<<DELIMITER.
+cf_assignment(s: str) -> str = {
+    clean := cf_without_expressions(s)
+    cs := chars(clean)
+    n := len(cs)
+    i mut:= 0
+    while i < n {
+        u := code(cs[i])
+        multi := u == 60 && i + 1 < n && code(cs[i + 1]) == 60
+        if u == 61 || multi {
+            if u == 61 && ((i + 1 < n && code(cs[i + 1]) == 61) || (i > 0 && (code(cs[i - 1]) == 61 || code(cs[i - 1]) == 33))) {
+                i = i + 1
+                continue
+            }
+            j mut:= i
+            while j > 0 && (cf_word(code(cs[j - 1])) || code(cs[j - 1]) == 45) { j = j - 1 }
+            if j < i && !(code(cs[j]) >= 48 && code(cs[j]) <= 57) {
+                name := char_slice(cs, j, i)
+                sep := cf_sep()
+                kind := if multi { "multi" } else { "single" }
+                return "{name}{sep}{kind}"
+            }
+        }
+        i = i + 1
+    }
+    ""
+}
+
+cf_target(dest: str, step_id: str, name: str) -> str = {
+    if dest == "env" { "env.{name}" }
+    else if dest == "output" && step_id != "" { "steps.{step_id}.outputs.{name}" }
+    else { "" }
+}
+
+-- Strip echo/printf wrappers and quotes to recognize a multiline terminator.
+cf_bare_output(s: str) -> str = {
+    t mut:= trim(s)
+    if starts_with(t, "echo ") { t = trim(cf_sub(t, 5, len(chars(t)))) }
+    cs := chars(t)
+    out := cf_strs()
+    i mut:= 0
+    while i < len(cs) {
+        u := code(cs[i])
+        if u == 62 { break }
+        if u != 34 && u != 39 { 
+            c := cs[i]
+            push(out, "{c}")
+        }
+        i = i + 1
+    }
+    trim(join(out, ""))
+}
+
+cf_quoted_arg(s: str, start: int) -> str = {
+    cs := chars(s)
+    n := len(cs)
+    i mut:= start
+    while i < n && code(cs[i]) != 39 && code(cs[i]) != 34 { i = i + 1 }
+    if i >= n { return "" }
+    q := code(cs[i])
+    j mut:= i + 1
+    while j < n && code(cs[j]) != q { j = j + 1 }
+    char_slice(cs, i + 1, j)
+}
+
+cf_js_name(s: str) -> str = {
+    t := trim(s)
+    rest mut:= ""
+    if starts_with(t, "const ") { rest = trim(cf_sub(t, 6, len(chars(t)))) }
+    else if starts_with(t, "let ") { rest = trim(cf_sub(t, 4, len(chars(t)))) }
+    else if starts_with(t, "var ") { rest = trim(cf_sub(t, 4, len(chars(t)))) }
+    if rest == "" || !contains(rest, "=") { return "" }
+    name := trim(cf_before(rest, "="))
+    if re_is_match("^[A-Za-z_][A-Za-z0-9_]*$", name) { return "{name}" }
+    ""
+}
+
+-- Apply one line written to GITHUB_ENV or GITHUB_OUTPUT.
+-- The state map stores internal markers under @multi, @delim and @value.
+cf_write_line(state: str, line: str, dest: str, step_id: str) -> str = {
+    sep := cf_sep()
+    pending := cf_get_taint(state, "@multi")
+    if pending != "" {
+        delim := cf_get_taint(state, "@delim")
+        bare := cf_bare_output(line)
+        if bare == delim {
+            value := cf_get_taint(state, "@value")
+            s1 := cf_set(state, pending, value)
+            s2 := cf_set(s1, "@multi", "")
+            s3 := cf_set(s2, "@delim", "")
+            return cf_set(s3, "@value", "")
+        }
+        t := cf_runtime_taint(line, state, false)
+        if t != "" { return cf_set(state, "@value", t) }
+        return "{state}"
+    }
+    a := cf_assignment(line)
+    if a == "" { return "{state}" }
+    name := cf_before(a, sep)
+    kind := cf_after(a, sep)
+    target := cf_target(dest, step_id, name)
+    if target == "" { return "{state}" }
+    if kind == "multi" {
+        rest := cf_after(line, "<<")
+        delim := cf_bare_output(rest)
+        s1 := cf_set(state, "@multi", target)
+        s2 := cf_set(s1, "@delim", delim)
+        return cf_set(s2, "@value", "")
+    }
+    value := cf_after(line, "=")
+    t := cf_runtime_taint(value, state, false)
+    -- printf 'NAME=%s\n' "$VALUE" puts the value after the format string.
+    t2 := if t == "" && starts_with(trim(line), "printf ") { cf_runtime_taint(line, state, false) } else { "{t}" }
+    cf_set(state, target, t2)
+}
+
+cf_record_script(m: str, ts: vec<str>, step_id: str, js: bool) -> str = {
+    state mut:= "{m}"
+    sep := cf_sep()
+    group := cf_strs()
+    in_group mut:= false
+    heredoc_dest mut:= ""
+    heredoc_end mut:= ""
+    i mut:= 0
+    while i < len(ts) {
+        raw := ts[i]
+        line := trim(raw)
+        i = i + 1
+        if line == "" { continue }
+
+        if js {
+            if starts_with(line, "//") { continue }
+            jn := cf_js_name(line)
+            if jn != "" {
+                rhs := cf_after(line, "=")
+                t := cf_runtime_taint(rhs, state, true)
+                state = cf_set(state, "js.{jn}", t)
+            }
+            is_out := contains(line, "core.setOutput")
+            is_env := contains(line, "core.exportVariable")
+            if is_out || is_env {
+                p := char_find_from(line, "(", 0)
+                name := cf_quoted_arg(line, p + 1)
+                comma := char_find_from(line, ",", p + 1)
+                if comma >= 0 && name != "" {
+                    rhs := cf_sub(line, comma + 1, len(chars(line)))
+                    t := cf_runtime_taint(rhs, state, true)
+                    dest := if is_env { "env" } else { "output" }
+                    target := cf_target(dest, step_id, name)
+                    if target != "" { state = cf_set(state, target, t) }
+                }
+            }
+            continue
+        }
+
+        if heredoc_dest != "" {
+            if line == heredoc_end {
+                heredoc_dest = ""
+                heredoc_end = ""
+            } else {
+                state = cf_write_line(state, line, heredoc_dest, step_id)
+            }
+            continue
+        }
+        if starts_with(line, "#") { continue }
+
+        if line == cf_ch(123) {
+            in_group = true
+            group = cf_strs()
+            continue
+        }
+        if in_group {
+            if starts_with(line, cf_ch(125)) {
+                dest := cf_destination(line)
+                if dest != "" {
+                    for g in group {
+                        gl := "{g}"
+                        state = cf_write_line(state, gl, dest, step_id)
+                    }
+                }
+                in_group = false
+                group = cf_strs()
+            } else {
+                push(group, "{line}")
+            }
+            continue
+        }
+
+        dest := cf_destination(line)
+        if dest != "" {
+            if starts_with(line, "cat ") && contains(line, "<<") {
+                rest := cf_after(line, "<<")
+                parts := split_whitespace(replace(rest, ">", " > "))
+                if len(parts) > 0 {
+                    d := parts[0]
+                    heredoc_end = replace(replace(replace("{d}", "'", ""), "\"", ""), "-", "")
+                    heredoc_dest = "{dest}"
+                }
+                continue
+            }
+            state = cf_write_line(state, line, dest, step_id)
+            continue
+        }
+
+        -- Local shell assignment: name=value, export name=value.
+        local := if starts_with(line, "export ") { trim(cf_sub(line, 7, len(chars(line)))) } else { "{line}" }
+        if contains(local, "=") {
+            lhs := cf_before(local, "=")
+            if re_is_match("^[A-Za-z_][A-Za-z0-9_]*$", lhs) {
+                rhs := cf_after(local, "=")
+                t := cf_runtime_taint(rhs, state, false)
+                state = cf_set(state, "local.{lhs}", if t == "" { "@clean" } else { "{t}" })
+            }
+        }
+    }
+    -- An unterminated multiline value still carries any taint seen so far.
+    pending := cf_get_taint(state, "@multi")
+    if pending != "" {
+        value := cf_get_taint(state, "@value")
+        state = cf_set(state, pending, value)
+    }
+    s1 := cf_set(state, "@multi", "")
+    s2 := cf_set(s1, "@delim", "")
+    s3 := cf_set(s2, "@value", "")
+    cf_remove_prefix(cf_remove_prefix(s3, "local."), "js.")
+}
+
+
+-- ---------------------------------------------------------------- paths and severity
+
+cf_root(path: str) -> str = {
+    p := replace(path, "\\", "/")
+    a := char_find_from(p, ".github/workflows/", 0)
+    b := char_find_from(p, ".github/actions/", 0)
+    idx := if a >= 0 { a } else { b }
+    if idx < 0 { return "" }
+    cf_sub(p, 0, idx)
+}
+
+cf_resolve(root: str, uses: str) -> str = {
+    if !starts_with(uses, "./") { return "" }
+    rel := cf_sub(uses, 2, len(chars(uses)))
+    for part in split(rel, "/") {
+        if "{part}" == ".." { return "" }
+    }
+    base := "{root}{rel}"
+    if ends_with(base, ".yml") || ends_with(base, ".yaml") {
+        return "{base}"
+    }
+    dir := if rel == "" || ends_with(base, "/") { "{base}" } else { "{base}/" }
+    a := "{dir}action.yml"
+    if read_text(a, 10485760) != "" { return "{a}" }
+    b := "{dir}action.yaml"
+    if read_text(b, 10485760) != "" { return "{b}" }
+    ""
+}
+
+cf_permissions(y: vec<YamlTree>, parent: int) -> int = {
+    n := cf_node(y, parent, "permissions")
+    if n < 0 { return -1 }
+    v := to_lower(cf_val(y, n))
+    if v == "write-all" { return 1 }
+    if contains(v, "write") && !contains(v, "read-all") {
+        if re_is_match("(?i)[:=]\\s*['\"]?write\\b", v) { return 1 }
+    }
+    for c in cf_children(y, n) {
+        if to_lower(cf_val(y, c)) == "write" { return 1 }
+    }
+    0
+}
+
+cf_severity(y: vec<YamlTree>, job: int) -> int = {
+    on_node := cf_node(y, 0, "on")
+    triggers := to_lower(cf_descendants_text(y, on_node))
+    privileged := re_is_match("\\b(pull_request_target|issue_comment|issues|workflow_run|discussion|discussion_comment|pull_request_review|pull_request_review_comment|repository_dispatch)\\b", triggers)
+    jp := cf_permissions(y, job)
+    wp := cf_permissions(y, 0)
+    write := jp == 1 || (jp < 0 && wp == 1)
+    job_text := cf_descendants_text(y, job)
+    wf_env := cf_descendants_text(y, cf_node(y, 0, "env"))
+    secret := re_is_match("(?i)\\bsecrets\\s*[.\\[]", job_text) || re_is_match("(?i)\\bsecrets\\s*[.\\[]", wf_env) || cf_prop(y, job, "secrets") == "inherit"
+    if privileged && (write || secret) { 4 }
+    else if privileged || write || secret { 3 }
+    else { 2 }
+}
+
+cf_severity_value(rank: int) -> Severity = {
+    if rank >= 4 { Severity.Critical }
+    else if rank == 3 { Severity.High }
+    else { Severity.Medium }
+}
+
+-- ---------------------------------------------------------------- analysis
+
+cf_apply_env(y: vec<YamlTree>, parent: int, m: str) -> str = {
+    out mut:= "{m}"
+    env := cf_node(y, parent, "env")
+    for c in cf_children(y, env) {
+        k := cf_key(y, c)
+        if k != "" {
+            v := cf_text(y, c)
+            t := cf_mapping_taint(v, m)
+            out = cf_set(out, "env.{k}", cf_source(t))
+        }
+    }
+    "{out}"
+}
+
+cf_empty_result() -> FlowResult = FlowResult { fr_found: no_findings(), fr_exports: "" }
+
+cf_call_inputs(y: vec<YamlTree>, caller: int, m: str) -> str = {
+    out mut:= ""
+    w := cf_node(y, caller, "with")
+    for c in cf_children(y, w) {
+        k := cf_key(y, c)
+        if k != "" {
+            v := cf_text(y, c)
+            t := cf_mapping_taint(v, m)
+            if t != "" {
+                src := cf_source(t)
+                out = cf_set(out, "inputs.{k}", src)
+            }
+        }
+    }
+    "{out}"
+}
+
+cf_sink_findings(
+    path: str, cf_line_nums: vec<int>, ts: vec<str>, m: str, js: bool, rank: int, label: str
+) -> vec<Finding> = {
+    out := no_findings()
+    i mut:= 0
+    while i < len(ts) {
+        raw := ts[i]
+        line := trim(raw)
+        ln := cf_line_nums[i]
+        i = i + 1
+        if (!js && starts_with(line, "#")) || (js && starts_with(line, "//")) { continue }
+        if !js && cf_taint(line, "", false) != "" {
+            -- The existing direct run: detector already reports this line.
+            continue
+        }
+        t := cf_taint(line, m, !js)
+        if t != "" {
+            sep := cf_sep()
+            source := cf_before(t, sep)
+            via := cf_after(t, sep)
+            sink := if js { "github-script script" } else { "run: script" }
+            route := if via == "" { "{source}" } else { "{source} through {via}" }
+            lang := if js { "JavaScript" } else { "shell" }
+            msg := "Untrusted CI input reaches a {sink} (experimental): step '{label}' interpolates {route}, so crafted input runs as {lang}; pass it through env: and read the environment variable inside the script"
+            push(out, make_finding("AIS002", cf_severity_value(rank), "2.1", "AML.T0010.000", path, ln, msg))
+            break
+        }
+    }
+    out
+}
+
+cf_label(y: vec<YamlTree>, step: int) -> str = {
+    name := cf_prop(y, step, "name")
+    if name != "" { return "{name}" }
+    id := cf_prop(y, step, "id")
+    if id != "" { return "{id}" }
+    uses := cf_prop(y, step, "uses")
+    if uses != "" { return "{uses}" }
+    "step"
+}
+
+cf_steps(
+    y: vec<YamlTree>, container: int, path: str, root: str, initial: str,
+    rank: int, depth: int, visited: str, emit: bool
+) -> FlowResult = {
+    found mut:= no_findings()
+    state mut:= "{initial}"
+    steps := cf_node(y, container, "steps")
+    for step in cf_children(y, steps) {
+        current := cf_apply_env(y, step, state)
+        id := cf_prop(y, step, "id")
+        uses := cf_prop(y, step, "uses")
+        low_uses := to_lower(uses)
+        js := low_uses == "actions/github-script" || starts_with(low_uses, "actions/github-script@")
+        run_node := cf_node(y, step, "run")
+        script_node := if js { cf_node(y, cf_node(y, step, "with"), "script") } else { run_node }
+        script := cf_content(y, script_node)
+
+        script_nums := script.fl_nums
+        script_texts := script.fl_texts
+        if emit && script_node >= 0 {
+            label := cf_label(y, step)
+            fs := cf_sink_findings(path, script_nums, script_texts, current, js, rank, label)
+            found = concat_findings(found, fs)
+        }
+
+        if script_node >= 0 {
+            after := cf_record_script(current, script_texts, id, js)
+            -- Step-level env declarations do not persist; exported GITHUB_ENV does.
+            state = cf_merge_step(state, current, after)
+        }
+
+        if starts_with(uses, "./") && depth < 4 {
+            inputs := cf_call_inputs(y, step, current)
+            target := cf_resolve(root, uses)
+            if target != "" && !contains(visited, "|{target}|") {
+                -- A composite action can also export environment variables.
+                callee := cf_call(target, root, inputs, rank, depth + 1, visited, emit, true)
+                if inputs != "" {
+                    cf := callee.fr_found
+                    found = concat_findings(found, cf)
+                }
+                exports := callee.fr_exports
+                if id != "" {
+                    outs := cf_select(exports, "output.", "steps.{id}.outputs.")
+                    state = cf_merge(state, outs)
+                }
+                envs := cf_select(exports, "env.", "env.")
+                state = cf_merge(state, envs)
+            }
+        }
+    }
+    FlowResult { fr_found: found, fr_exports: state }
+}
+
+-- Merge changes made by a step into the job state, excluding step-scoped env.
+cf_merge_step(before: str, current: str, after: str) -> str = {
+    out mut:= "{before}"
+    sep := cf_sep()
+    -- Removed or changed keys.
+    for entry in lines(current) {
+        e := "{entry}"
+        k := cf_before(e, sep)
+        v := cf_after(e, sep)
+        a := cf_get_taint(after, k)
+        if a != v {
+            out = cf_set(out, k, a)
+        }
+    }
+    for entry in lines(after) {
+        e := "{entry}"
+        k := cf_before(e, sep)
+        v := cf_after(e, sep)
+        if cf_get_taint(current, k) == "" && v != "" {
+            out = cf_set(out, k, v)
+        }
+    }
+    "{out}"
+}
+
+cf_job_outputs(y: vec<YamlTree>, job: int, job_id: str, state: str) -> str = {
+    out mut:= ""
+    outputs := cf_node(y, job, "outputs")
+    for c in cf_children(y, outputs) {
+        k := cf_key(y, c)
+        if k != "" {
+            v := cf_text(y, c)
+            t := cf_mapping_taint(v, state)
+            if t != "" {
+                src := cf_source(t)
+                out = cf_set(out, "{k}", src)
+            }
+        }
+    }
+    "{out}"
+}
+
+cf_needs(y: vec<YamlTree>, job: int) -> vec<str> = {
+    cf_need_list := cf_strs()
+    n := cf_node(y, job, "needs")
+    if n < 0 { return cf_need_list }
+    v := cf_val(y, n)
+    if v != "" {
+        clean := replace(replace(replace(replace(v, "[", ""), "]", ""), "'", ""), "\"", "")
+        for part in split(clean, ",") {
+            p := trim(part)
+            if p != "" { push(cf_need_list, to_lower("{p}")) }
+        }
+    }
+    for c in cf_children(y, n) {
+        p := cf_val(y, c)
+        if p != "" { push(cf_need_list, to_lower("{p}")) }
+    }
+    cf_need_list
+}
+
+cf_job_initial(y: vec<YamlTree>, job: int, base: str, exported: str) -> str = {
+    state mut:= "{base}"
+    sep := cf_sep()
+    needs := cf_needs(y, job)
+    for entry in lines(exported) {
+        e := "{entry}"
+        k := cf_before(e, sep)
+        for need in needs {
+            nd := "{need}"
+            if starts_with(k, "needs.{nd}.outputs.") {
+                v := cf_after(e, sep)
+                state = cf_set(state, k, v)
+            }
+        }
+    }
+    cf_apply_env(y, job, state)
+}
+
+cf_analyze_job(
+    y: vec<YamlTree>, job: int, path: str, root: str, base: str, exported: str,
+    inherited_rank: int, depth: int, visited: str, emit: bool
+) -> FlowResult = {
+    job_id := to_lower(cf_key(y, job))
+    rank := if inherited_rank > 0 { inherited_rank } else { cf_severity(y, job) }
+    initial := cf_job_initial(y, job, base, exported)
+    uses := cf_prop(y, job, "uses")
+    if uses != "" {
+        if starts_with(uses, "./") && depth < 4 {
+            inputs := cf_call_inputs(y, job, initial)
+            target := cf_resolve(root, uses)
+            if inputs != "" && target != "" && !contains(visited, "|{target}|") {
+                callee := cf_call(target, root, inputs, rank, depth + 1, visited, emit, false)
+                ex := callee.fr_exports
+                outs := cf_select(ex, "output.", "needs.{job_id}.outputs.")
+                fs := callee.fr_found
+                return FlowResult { fr_found: fs, fr_exports: outs }
+            }
+        }
+        return cf_empty_result()
+    }
+    result := cf_steps(y, job, path, root, initial, rank, depth, visited, emit)
+    state := result.fr_exports
+    outputs := cf_job_outputs(y, job, job_id, state)
+    sep := cf_sep()
+    mapped mut:= ""
+    for entry in lines(outputs) {
+        e := "{entry}"
+        k := cf_before(e, sep)
+        v := cf_after(e, sep)
+        mapped = cf_set(mapped, "needs.{job_id}.outputs.{k}", v)
+    }
+    fs := result.fr_found
+    FlowResult { fr_found: fs, fr_exports: mapped }
+}
+
+cf_analyze(
+    path: str, text: str, root: str, inputs: str,
+    inherited_rank: int, depth: int, visited_before: str, emit: bool
+) -> FlowResult = {
+    y := cf_tree(text)
+    visited := "{visited_before}|{path}|"
+    found mut:= no_findings()
+    exports mut:= ""
+    base := cf_apply_env(y, 0, inputs)
+    jobs := cf_node(y, 0, "jobs")
+    job_list := cf_children(y, jobs)
+
+    if len(job_list) > 0 {
+        exported mut:= ""
+        -- Repeat only when jobs refer to outputs of other jobs, so declaration
+        -- order does not matter.
+        needs_pass := contains(to_lower(text), "needs.")
+        if needs_pass {
+            pass mut:= 0
+            limit := len(job_list)
+            going mut:= true
+            while going && pass < limit {
+                previous := "{exported}"
+                for job in job_list {
+                    r := cf_analyze_job(y, job, path, root, base, exported, inherited_rank, depth, visited, false)
+                    ex := r.fr_exports
+                    exported = cf_merge(exported, ex)
+                }
+                going = exported != previous
+                pass = pass + 1
+            }
+        }
+        for job in job_list {
+            r := cf_analyze_job(y, job, path, root, base, exported, inherited_rank, depth, visited, emit)
+            fs := r.fr_found
+            found = concat_findings(found, fs)
+            ex := r.fr_exports
+            exported = cf_merge(exported, ex)
+        }
+
+        -- Outputs returned by a reusable workflow.
+        on_node := cf_node(y, 0, "on")
+        call := cf_node(y, on_node, "workflow_call")
+        call_outputs := cf_node(y, call, "outputs")
+        job_refs := cf_select(exported, "needs.", "jobs.")
+        output_context := cf_merge(base, job_refs)
+        for c in cf_children(y, call_outputs) {
+            k := cf_key(y, c)
+            value := cf_prop(y, c, "value")
+            t := cf_mapping_taint(value, output_context)
+            if t != "" {
+                src := cf_source(t)
+                exports = cf_set(exports, "output.{k}", src)
+            }
+        }
+    }
+
+    runs := cf_node(y, 0, "runs")
+    if runs >= 0 {
+        rank := if inherited_rank > 0 { inherited_rank } else { cf_severity(y, runs) }
+        result := cf_steps(y, runs, path, root, base, rank, depth, visited, emit)
+        fs := result.fr_found
+        found = concat_findings(found, fs)
+        state := result.fr_exports
+        outputs := cf_node(y, 0, "outputs")
+        for c in cf_children(y, outputs) {
+            k := cf_key(y, c)
+            value := cf_prop(y, c, "value")
+            t := cf_mapping_taint(value, state)
+            if t != "" {
+                src := cf_source(t)
+                exports = cf_set(exports, "output.{k}", src)
+            }
+        }
+        initial_env := cf_select(base, "env.", "env.")
+        final_env := cf_select(state, "env.", "env.")
+        sep := cf_sep()
+        for entry in lines(final_env) {
+            e := "{entry}"
+            k := cf_before(e, sep)
+            v := cf_after(e, sep)
+            if cf_get_taint(initial_env, k) != v {
+                exports = cf_set(exports, k, v)
+            }
+        }
+    }
+    FlowResult { fr_found: found, fr_exports: exports }
+}
+
+cf_call(
+    target: str, root: str, inputs: str, rank: int, depth: int,
+    visited: str, emit: bool, composite: bool
+) -> FlowResult = {
+    if cf_excluded(target) { return cf_empty_result() }
+    text := read_text(target, 10485760)
+    if text == "" || has_skip(text, "AIS002") { return cf_empty_result() }
+    y := cf_tree(text)
+    if composite {
+        runs := cf_node(y, 0, "runs")
+        if runs < 0 || to_lower(cf_prop(y, runs, "using")) != "composite" {
+            return cf_empty_result()
+        }
+    } else {
+        call := cf_node(y, cf_node(y, 0, "on"), "workflow_call")
+        if call < 0 { return cf_empty_result() }
+    }
+
+    -- Only declared inputs receive caller values. Boolean and number inputs
+    -- cannot carry arbitrary script text.
+    declared := if composite {
+        cf_node(y, 0, "inputs")
+    } else {
+        cf_node(y, cf_node(y, cf_node(y, 0, "on"), "workflow_call"), "inputs")
+    }
+    accepted mut:= ""
+    sep := cf_sep()
+    for entry in lines(inputs) {
+        e := "{entry}"
+        k := cf_before(e, sep)
+        v := cf_after(e, sep)
+        name := cf_sub(k, 7, len(chars(k)))
+        for d in cf_children(y, declared) {
+            if to_lower(cf_key(y, d)) == name {
+                typ := to_lower(cf_prop(y, d, "type"))
+                if typ != "boolean" && typ != "number" {
+                    accepted = cf_set(accepted, k, v)
+                }
+            }
+        }
+    }
+    if accepted == "" { return cf_empty_result() }
+    cf_analyze(target, text, root, accepted, rank, depth, visited, emit)
+}
+
+pub ais002_indirect(path: str, text: str) -> vec<Finding> = {
+    if !cf_eligible(path) || has_skip(text, "AIS002") || !contains(text, cf_open()) {
+        return no_findings()
+    }
+    root := cf_root(path)
+    result := cf_analyze(path, text, root, "", 0, 0, "", true)
+    fs := result.fr_found
+    out := no_findings()
+    seen := cf_strs()
+    i mut:= 0
+    while i < len(fs) && len(out) < 200 {
+        f := fs[i]
+        file := f.file
+        ln := f.line
+        msg := f.message
+        key := "{file}:{ln}:{msg}"
+        if !(key in seen) {
+            push(seen, "{key}")
+            push(out, make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, f.message))
+        }
+        i = i + 1
+    }
+    out
+}
+
+cf_test_rank(s: Severity) -> int = match s {
+    Severity.Low -> 1
+    Severity.Medium -> 2
+    Severity.High -> 3
+    Severity.Critical -> 4
+}
+
+cf_test_skip(text: str) -> str = "# lacan:skip=AIS002:reviewed\n" ++ text
+
+-- Unit tests for indirect CI flows (#159).
+test "ais002 indirect fail indirect-env" = {
+    path := "../../fixtures/AIS002/fail/indirect-env/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+}
+test "ais002 indirect fail indirect-step-output" = {
+    path := "../../fixtures/AIS002/fail/indirect-step-output/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+}
+test "ais002 indirect fail indirect-multiline" = {
+    path := "../../fixtures/AIS002/fail/indirect-multiline/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+}
+test "ais002 indirect fail indirect-job-output" = {
+    path := "../../fixtures/AIS002/fail/indirect-job-output/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+}
+test "ais002 indirect fail indirect-reusable" = {
+    path := "../../fixtures/AIS002/fail/indirect-reusable/.github/workflows/caller.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+}
+test "ais002 indirect fail indirect-composite" = {
+    path := "../../fixtures/AIS002/fail/indirect-composite/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+}
+test "ais002 indirect fail indirect-github-script" = {
+    path := "../../fixtures/AIS002/fail/indirect-github-script/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+}
+test "ais002 indirect fail indirect-github-script-output" = {
+    path := "../../fixtures/AIS002/fail/indirect-github-script-output/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+}
+test "ais002 indirect fail indirect-trigger-readonly" = {
+    path := "../../fixtures/AIS002/fail/indirect-trigger-readonly/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+}
+test "ais002 indirect pass indirect-env" = {
+    path := "../../fixtures/AIS002/pass/indirect-env/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 0)
+}
+test "ais002 indirect pass indirect-step-output" = {
+    path := "../../fixtures/AIS002/pass/indirect-step-output/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 0)
+}
+test "ais002 indirect pass indirect-job-output" = {
+    path := "../../fixtures/AIS002/pass/indirect-job-output/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 0)
+}
+test "ais002 indirect pass indirect-reusable" = {
+    path := "../../fixtures/AIS002/pass/indirect-reusable/.github/workflows/caller.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 0)
+}
+test "ais002 indirect pass indirect-composite" = {
+    path := "../../fixtures/AIS002/pass/indirect-composite/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 0)
+}
+test "ais002 indirect pass indirect-github-script" = {
+    path := "../../fixtures/AIS002/pass/indirect-github-script/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 0)
+}
+test "ais002 indirect pass indirect-scope" = {
+    path := "../../fixtures/AIS002/pass/indirect-scope/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 0)
+}
+test "ais002 indirect pass indirect-overwrite" = {
+    path := "../../fixtures/AIS002/pass/indirect-overwrite/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    assert_eq(text != "", true)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 0)
+}
+test "ais002 indirect severity indirect-env" = {
+    path := "../../fixtures/AIS002/fail/indirect-env/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+    assert_eq(cf_test_rank(fs[0].severity), 4)
+}
+test "ais002 indirect severity indirect-github-script" = {
+    path := "../../fixtures/AIS002/fail/indirect-github-script/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+    assert_eq(cf_test_rank(fs[0].severity), 3)
+}
+test "ais002 indirect severity indirect-trigger-readonly" = {
+    path := "../../fixtures/AIS002/fail/indirect-trigger-readonly/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    fs := ais002_indirect(path, text)
+    assert_eq(len(fs), 1)
+    assert_eq(cf_test_rank(fs[0].severity), 2)
+}
+test "ais002 indirect respects skip" = {
+    path := "../../fixtures/AIS002/fail/indirect-env/.github/workflows/main.yml"
+    text := read_text(path, 100000)
+    skipped := "# lacan:skip=AIS002:reviewed"
+    combined := cf_test_skip(text)
+    assert_eq(len(ais002_indirect(path, combined)), 0)
+}

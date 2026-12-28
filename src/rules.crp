@@ -69,7 +69,7 @@ pub rule_short_description(id: str) -> str = {
 
 pub rule_full_description(id: str) -> str = {
     if id == "AIS001" { "A hook under .git/hooks or a core.hooksPath setting runs local code on git operations." }
-    else if id == "AIS002" { "Text an outside user controls, such as an issue title or pull request body, reaches a workflow run script or an AI step in a job that holds secrets or write permissions." }
+    else if id == "AIS002" { "Text an outside user controls, such as an issue title or pull request body, reaches a workflow run script or github-script directly or through environment variables, outputs, reusable workflows, or composite actions, or reaches an AI step in a job that holds secrets or write permissions." }
     else if id == "AIS003" { "A task in .vscode/tasks.json has runOn folderOpen, so it runs when someone opens the folder." }
     else if id == "AIS004" { "An npm lifecycle script or a setup.py cmdclass runs repository code when the package is installed." }
     else if id == "AIS005" { "A SKILL.md or command file runs a shell command when loaded through dynamic context injection or a frontmatter command hook, or agent settings run a command hook on session start. Experimental: reported but never fails the job." }

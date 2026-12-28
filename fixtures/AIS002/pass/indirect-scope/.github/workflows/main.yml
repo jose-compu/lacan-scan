@@ -1,0 +1,13 @@
+name: separate jobs
+on: issues
+jobs:
+  first:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TITLE: ${{ github.event.issue.title }}
+        run: echo "TITLE=$TITLE" >> "$GITHUB_ENV"
+  second:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ env.TITLE }}"

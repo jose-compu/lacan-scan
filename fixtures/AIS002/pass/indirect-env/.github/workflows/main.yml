@@ -1,0 +1,15 @@
+name: indirect
+on: pull_request_target
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Save title
+        env:
+          TITLE: ${{ github.event.issue.title }}
+        run: echo "SAVED_TITLE=$TITLE" >> "$GITHUB_ENV"
+      - name: Use saved title
+        run: printf '%s\n' "$SAVED_TITLE"
+      - name: Safe constant
+        run: echo "STATIC=hello" >> "$GITHUB_ENV"
+      - run: echo "${{ env.STATIC }}"

@@ -111,13 +111,14 @@ jobs:
           body: |
             AI-safety static scanner for Git repositories.
 
-            ## 12.5.0
+            ## 12.6.0
 
-            Experimental AIS212 detector for unsafe deserialization calls in Python source and notebooks. Built with Crisp 1.16.0 (MSRV 1.90).
+            Experimental AIS002 now follows untrusted GitHub Actions input through indirect CI flows. Built with Crisp 1.16.0 (MSRV 1.90).
 
-            - **Experimental AIS212 (#139).** AIS212 (HIGH/MEDIUM, experimental, non-blocking) uses the tree-sitter Python parser to detect `pickle`, `dill`, and `cloudpickle` loads, `joblib.load`, `numpy.load(..., allow_pickle=True)`, and `torch.load(...)` without `weights_only=True` in Python source and Jupyter notebooks (skipping tests and fixtures).
-            - **Severity tiers and opt-in guard.** Findings are HIGH when the input comes from a function parameter, request, network, database, or dynamic source, and MEDIUM for a constant local path. Calls gated behind an explicit opt-in guard that raises by default (such as `if not allow_pickle: raise`) stay clean, as do `torch.load(..., weights_only=True)` and `numpy.load` without pickle.
-            - **Non-blocking under @v12.** AIS212 ships as experimental and never changes exit codes; promotion to blocking waits for a measured precision baseline.
+            - **Indirect CI flows (#159).** AIS002 follows untrusted event data through `GITHUB_ENV`, `GITHUB_OUTPUT`, job outputs, and inputs of local reusable workflows and composite actions into `run:` scripts.
+            - **github-script.** AIS002 reports untrusted expressions interpolated into `actions/github-script` `script:` bodies.
+            - **Trigger-aware severity.** New findings are CRITICAL for externally triggered workflows with a write token or secrets, HIGH when only one of those conditions applies, and MEDIUM otherwise.
+            - **Non-blocking under @v12.** AIS002 remains experimental and never changes exit codes.
 
             ## GitHub Action
             ```yaml
@@ -132,7 +133,7 @@ jobs:
                 changed-base: "<pull_request.base.sha>"
             ```
 
-            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.5.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.6.0"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:

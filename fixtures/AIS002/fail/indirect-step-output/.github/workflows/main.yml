@@ -1,0 +1,13 @@
+name: indirect
+on: pull_request
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - id: prepare
+        env:
+          TITLE: ${{ github.event.issue.title }}
+        run: |
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+      - name: Use output
+        run: echo "${{ steps.prepare.outputs.title }}"

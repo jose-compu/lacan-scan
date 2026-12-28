@@ -1,0 +1,19 @@
+name: jobs
+on: issue_comment
+jobs:
+  consume:
+    needs: [prepare]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ needs.prepare.outputs.title }}"
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      title: ${{ steps.collect.outputs.title }}
+    steps:
+      - id: collect
+        env:
+          BODY: ${{ github.event.comment.body }}
+        run: echo "title=$BODY" >> "$GITHUB_OUTPUT"
