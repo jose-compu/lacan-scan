@@ -14,7 +14,7 @@ fi
 
 echo "== version =="
 "$bin" --version | tee /tmp/lacan-e2e-version.txt
-grep -F 'lacan 12.6.0' /tmp/lacan-e2e-version.txt
+grep -F 'lacan 12.7.0' /tmp/lacan-e2e-version.txt
 
 echo "== help =="
 help_out="$("$bin" --help)"
@@ -240,6 +240,9 @@ for d in "$root"/fixtures/AIS002/pass/indirect-* "$root/fixtures/AIS002/pass/.gi
     exit 1
   fi
 done
+
+echo "== severity tiers, runtime installers and report details (v12.7.0) =="
+python3 scripts/test_v127.py "$(realpath "$bin")"
 
 if [[ "$fail_rc" -ne 0 ]]; then
   echo "e2e fixture matrix failed" >&2

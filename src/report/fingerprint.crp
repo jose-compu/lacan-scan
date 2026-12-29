@@ -1,0 +1,156 @@
+-- SARIF result fingerprints (moved from lacan_shim in v12.7.0).
+-- A fingerprint identifies a finding by rule id, normalized path and the text
+-- of the matched line, not by its line number. Only a hash leaves this module.
+
+use text { read_text, drop_chars, trim_end_char }
+
+FP_OFFSET = 144066263297769815596495629667062367629
+FP_PRIME = 309485009821345068724781371
+
+fp_strs() -> vec<str> = new()
+fp_ints() -> vec<int> = new()
+
+fp_nul() -> str = match from_code(0) {
+    some(c) -> "{c}"
+    none -> ""
+}
+
+fp_feed(state: u128, byte: int) -> u128 = {
+    b := byte as u128
+    x := state ^^^ b
+    x *% FP_PRIME
+}
+
+fnv1a_128(s: str) -> str = {
+    h mut:= FP_OFFSET
+    for c in chars(s) {
+        u := code(c)
+        if u < 128 {
+            h = fp_feed(h, u)
+        } else if u < 2048 {
+            h = fp_feed(h, 192 + u / 64)
+            h = fp_feed(h, 128 + u % 64)
+        } else if u < 65536 {
+            h = fp_feed(h, 224 + u / 4096)
+            h = fp_feed(h, 128 + (u / 64) % 64)
+            h = fp_feed(h, 128 + u % 64)
+        } else {
+            h = fp_feed(h, 240 + u / 262144)
+            h = fp_feed(h, 128 + (u / 4096) % 64)
+            h = fp_feed(h, 128 + (u / 64) % 64)
+            h = fp_feed(h, 128 + u % 64)
+        }
+    }
+    hex(h, 32)
+}
+
+normalize_fingerprint_path(path: str) -> str = {
+    p mut:= replace(path, "\\", "/")
+    if starts_with(p, "/") {
+        wd := cwd() catch e -> ""
+        if wd != "" {
+            cwd_norm := replace(wd, "\\", "/")
+            prefix := trim_end_char(cwd_norm, '/') ++ "/"
+            if starts_with(p, prefix) {
+                p = drop_chars(p, char_len(prefix))
+            }
+        }
+    }
+    while starts_with(p, "./") {
+        p = drop_chars(p, 2)
+    }
+    "{p}"
+}
+
+normalize_fingerprint_line(line: str) -> str = join(split_whitespace(line), " ")
+
+fp_line_at(ls: vec<str>, line: int) -> str = {
+    if line < 1 || line > len(ls) {
+        ""
+    } else {
+        t := ls[line - 1]
+        normalize_fingerprint_line(t)
+    }
+}
+
+pub fingerprint_for(rule_id: str, path: str, line_text: str, occurrence: int) -> str = {
+    z := fp_nul()
+    p := normalize_fingerprint_path(path)
+    l := normalize_fingerprint_line(line_text)
+    key := "{rule_id}" ++ z ++ p ++ z ++ l ++ z ++ "{occurrence}"
+    fnv1a_128(key)
+}
+
+pub sarif_fingerprints(ids: vec<str>, files: vec<str>, line_nums: vec<int>) -> vec<str> = {
+    out := fp_strs()
+    n1 := if len(ids) < len(files) { len(ids) } else { len(files) }
+    n := if n1 < len(line_nums) { n1 } else { len(line_nums) }
+    cached_files := fp_strs()
+    cached_text := fp_strs()
+    seen := fp_strs()
+    counts := fp_ints()
+    z := fp_nul()
+    i mut:= 0
+    while i < n {
+        file := "{files[i]}"
+        id := "{ids[i]}"
+        fi mut:= 0
+        found mut:= false
+        while fi < len(cached_files) && !found {
+            cf := cached_files[fi]
+            if cf == file {
+                found = true
+            } else {
+                fi = fi + 1
+            }
+        }
+        if !found {
+            push(cached_files, "{file}")
+            push(cached_text, read_text(file, 0))
+        }
+        content := cached_text[fi]
+        ln := line_nums[i]
+        lt := fp_line_at(lines(content), ln)
+        p := normalize_fingerprint_path(file)
+        key := id ++ z ++ p ++ z ++ lt
+        ki mut:= 0
+        known mut:= false
+        while ki < len(seen) && !known {
+            sk := seen[ki]
+            if sk == key {
+                known = true
+            } else {
+                ki = ki + 1
+            }
+        }
+        occurrence mut:= 0
+        if known {
+            occurrence = counts[ki]
+            counts[ki] = occurrence + 1
+        } else {
+            push(seen, "{key}")
+            push(counts, 1)
+        }
+        full := key ++ z ++ "{occurrence}"
+        push(out, fnv1a_128(full))
+        i = i + 1
+    }
+    out
+}
+
+test "fingerprint is 32 lowercase hex chars" = {
+    fp := fingerprint_for("AIS008", "scripts/setup.sh", "load model", 0)
+    assert_eq(len(chars(fp)), 32)
+    assert_eq(fp, "68a4a9a43b4444332d13672466df1640")
+}
+
+test "fingerprint ignores dot slash and indentation" = {
+    assert_eq(
+        fingerprint_for("AIS008", "./scripts/setup.sh", "   load   model  ", 0),
+        fingerprint_for("AIS008", "scripts/setup.sh", "load model", 0)
+    )
+    assert_eq(
+        fingerprint_for("AIS008", "scripts/setup.sh", "load model", 0) == fingerprint_for("AIS008", "scripts/setup.sh", "load model", 1),
+        false
+    )
+}

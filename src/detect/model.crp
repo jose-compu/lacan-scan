@@ -1,8 +1,8 @@
 -- Model / weight detectors (v1 subset + v6 L4).
 
-use finding { Finding, Severity, make_finding, has_skip, concat_findings, no_findings }
+use finding { Finding, Severity, severity_name, make_finding, has_skip, concat_findings, no_findings }
 use detect.inject { ais106 }
-use lacan_shim { safetensors_header_issue, safetensors_diff_issue, gguf_header_issue, gguf_chat_templates, model_format_issue, hf_unpinned_from_pretrained_lines, hf_trust_remote_code_lines, unsafe_deser_hits }
+use lacan_shim { safetensors_header_issue, safetensors_diff_issue, gguf_header_issue, gguf_chat_templates, model_format_issue, model_load_hits, unsafe_deser_hits }
 use text { re_find_line, re_find_lines, ngram_count, path_basename, path_extension, file_len }
 
 pub ais202(path: str, text: str) -> vec<Finding> = {
@@ -31,38 +31,58 @@ pub ais202(path: str, text: str) -> vec<Finding> = {
     }
 }
 
-pub ais203(path, text) -> vec<Finding> = {
-    out := new()
+model_load_is_doc(path: str) -> bool = {
+    p := "/" ++ to_lower(replace(path, "\\", "/"))
+    ends_with(p, ".ipynb") || contains(p, "/docs/") || contains(p, "/doc/") ||
+        contains(p, "/docs-website/") || contains(p, "/examples/") || contains(p, "/example/") ||
+        contains(p, "/tests/") || contains(p, "/test/")
+}
+
+model_hit_line(s: str) -> int = {
+    n mut:= 0
+    for c in chars(s) {
+        d := deser_digit(c)
+        if d >= 0 {
+            n = n * 10 + d
+        }
+    }
+    n
+}
+
+pub ais203(path: str, text: str) -> vec<Finding> = {
+    out := no_findings()
     if has_skip(text, "AIS203") {
         out
     } else {
-        trust_lines := hf_trust_remote_code_lines(path, text)
-        i mut:= 0
-        while i < len(trust_lines) {
-            push(out, make_finding(
-                "AIS203",
-                Severity.High,
-                "4.2",
-                "AML.T0010.001",
-                path,
-                trust_lines[i],
-                "trust_remote_code=True enables remote code execution on load"
-            ))
-            i = i + 1
-        }
-        unpinned_lines := hf_unpinned_from_pretrained_lines(path, text)
-        i mut:= 0
-        while i < len(unpinned_lines) {
-            push(out, make_finding(
-                "AIS203",
-                Severity.High,
-                "4.2",
-                "AML.T0010.001",
-                path,
-                unpinned_lines[i],
-                "from_pretrained without a pinned revision"
-            ))
-            i = i + 1
+        for hit in model_load_hits(path, text) {
+            h := "{hit}"
+            parts := split(h, "|")
+            if len(parts) == 2 {
+                line := model_hit_line(parts[0])
+                kind := "{parts[1]}"
+                severity := match kind {
+                    "remote" -> Severity.Critical
+                    "cli-remote" -> Severity.Critical
+                    "unpinned" -> Severity.High
+                    "dataset" -> Severity.Low
+                    _ -> Severity.Medium
+                }
+                base := match kind {
+                    "remote" -> "trust_remote_code=True enables remote code execution on load from an unpinned revision"
+                    "cli-remote" -> "--trust-remote-code enables remote code execution on load from an unpinned revision"
+                    "remote-pinned" -> "trust_remote_code=True enables remote code execution at a pinned commit"
+                    "cli-pinned" -> "--trust-remote-code enables remote code execution at a pinned commit"
+                    "unpinned" -> "from_pretrained without a pinned revision"
+                    "dataset" -> "load_dataset with trust_remote_code=True: ignored since datasets 4.0; script datasets no longer load"
+                    _ -> "tokenizer or data file download without a pinned revision"
+                }
+                note := if (kind == "remote" || kind == "remote-pinned" || kind == "dataset") && !model_load_is_doc(path) {
+                    "; hard-coded trust_remote_code=True, callers cannot opt out"
+                } else {
+                    ""
+                }
+                push(out, make_finding("AIS203", severity, "4.2", "AML.T0010.001", path, line, base ++ note))
+            }
         }
         out
     }
@@ -405,12 +425,35 @@ test "ais203 pinned trust_remote_code" = {
     assert_eq(len(fs), 1)
 }
 
-test "ais203 load_dataset trust_remote clean" = {
+test "ais203 load_dataset trust_remote low" = {
     fs := ais203(
         "load.py",
         "from datasets import load_dataset\nds = load_dataset('x', trust_remote_code=True)\n"
     )
-    assert_eq(len(fs), 0)
+    assert_eq(len(fs), 1)
+    assert_eq(severity_name(fs[0].severity), "LOW")
+}
+
+test "ais203 ranks unpinned remote code above plain loads" = {
+    fs := ais203("lib/load.py", "from transformers import AutoModel\nmodel = AutoModel.from_pretrained(\n'x',\ntrust_remote_code=True)\nplain = AutoModel.from_pretrained('y')\n")
+    assert_eq(len(fs), 2)
+    assert_eq(fs[0].line, 2)
+    assert_eq(severity_name(fs[0].severity), "CRITICAL")
+    assert_eq(severity_name(fs[1].severity), "HIGH")
+    assert_eq(contains(fs[0].message, "callers cannot opt out"), true)
+}
+
+test "ais203 pinned remote code is medium" = {
+    fs := ais203("examples/load.py", "from transformers import AutoModel\nmodel = AutoModel.from_pretrained('x', revision='0123456789abcdef0123456789abcdef01234567', trust_remote_code=True)\n")
+    assert_eq(len(fs), 1)
+    assert_eq(severity_name(fs[0].severity), "MEDIUM")
+    assert_eq(contains(fs[0].message, "callers cannot opt out"), false)
+}
+
+test "ais203 data downloads are medium" = {
+    fs := ais203("lib/load.py", "from tokenizers import Tokenizer\nt = Tokenizer.from_pretrained('x')\n")
+    assert_eq(len(fs), 1)
+    assert_eq(severity_name(fs[0].severity), "MEDIUM")
 }
 
 test "ais203 respects skip" = {
