@@ -2,9 +2,9 @@
 -- helpers in v12.2.0). The layout matches serde_json::to_string_pretty: two
 -- space indent, object keys in sorted order, no trailing newline.
 
-use finding { severity_name, is_experimental }
+use finding { Finding, severity_name, is_experimental }
 use text { sarif_security_severity, str_vec_push }
-use lacan_shim { sarif_fingerprints }
+use report.fingerprint { sarif_fingerprints }
 
 hex_digit(n: int) -> str = match n {
     0 -> "0"
@@ -104,12 +104,54 @@ finding_entry(f, level: int, is_last: bool) -> str = {
     push(parts, kv_str(level + 1, "message", f.message, true))
     push(parts, kv_str(level + 1, "severity", severity_name(f.severity), true))
     push(parts, kv_int(level + 1, "start_line", f.line, true))
-    push(parts, kv_str(level + 1, "topic", f.topic, false))
+    has_matched := f.matched_text != ""
+    ds := f.duplicate_locations
+    has_dups := len(ds) > 0
+    push(parts, kv_str(level + 1, "topic", f.topic, has_matched || has_dups))
+    if has_matched {
+        push(parts, kv_str(level + 1, "matched_text", f.matched_text, has_dups))
+    }
+    if has_dups {
+        push(parts, indent(level + 1) ++ "\"locations\": " ++ dup_json_locations(f, level + 1, false) ++ "\n")
+    }
     if is_last {
         push(parts, indent(level) ++ "}}\n")
     } else {
         push(parts, indent(level) ++ "}},\n")
     }
+    join(parts, "")
+}
+
+dup_json_locations(f: Finding, level: int, sarif: bool) -> str = {
+    ds := f.duplicate_locations
+    parts := empty_strs()
+    push(parts, "[\n")
+    i mut:= 0
+    while i < len(ds) {
+        d := ds[i]
+        ln := if d.dup_line < 1 { 1 } else { d.dup_line }
+        tail := if i == len(ds) - 1 { "\n" } else { ",\n" }
+        if sarif {
+            push(parts, indent(level + 1) ++ "{{\n")
+            push(parts, kv_int(level + 2, "id", i, true))
+            push(parts, indent(level + 2) ++ "\"physicalLocation\": {{\n")
+            push(parts, indent(level + 3) ++ "\"artifactLocation\": {{\n")
+            push(parts, kv_str(level + 4, "uri", d.dup_file, false))
+            push(parts, indent(level + 3) ++ "}},\n")
+            push(parts, indent(level + 3) ++ "\"region\": {{\n")
+            push(parts, kv_int(level + 4, "startLine", ln, false))
+            push(parts, indent(level + 3) ++ "}}\n")
+            push(parts, indent(level + 2) ++ "}}\n")
+            push(parts, indent(level + 1) ++ "}}" ++ tail)
+        } else {
+            push(parts, indent(level + 1) ++ "{{\n")
+            push(parts, kv_str(level + 2, "file", d.dup_file, true))
+            push(parts, kv_int(level + 2, "start_line", ln, false))
+            push(parts, indent(level + 1) ++ "}}" ++ tail)
+        }
+        i = i + 1
+    }
+    push(parts, indent(level) ++ "]")
     join(parts, "")
 }
 
@@ -234,6 +276,17 @@ result_entry(f, fp: str, is_last: bool) -> str = {
     push(parts, indent(5) ++ "\"partialFingerprints\": {{\n")
     push(parts, kv_str(6, "lacanFingerprint/v1", fp, false))
     push(parts, indent(5) ++ "}},\n")
+    has_matched := f.matched_text != ""
+    ds := f.duplicate_locations
+    has_dups := len(ds) > 0
+    if has_matched {
+        push(parts, indent(5) ++ "\"properties\": {{\n")
+        push(parts, kv_str(6, "matched_text", f.matched_text, false))
+        push(parts, indent(5) ++ "}},\n")
+    }
+    if has_dups {
+        push(parts, indent(5) ++ "\"relatedLocations\": " ++ dup_json_locations(f, 5, true) ++ ",\n")
+    }
     push(parts, kv_str(5, "ruleId", f.id, false))
     if is_last {
         push(parts, indent(4) ++ "}}\n")

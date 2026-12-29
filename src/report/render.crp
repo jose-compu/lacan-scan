@@ -2,7 +2,7 @@
 -- (src/report/jsonout.crp and src/text.crp).
 
 use finding { Severity, make_finding, severity_name, singleton_finding }
-use lacan_shim { sarif_fingerprints }
+use report.fingerprint { sarif_fingerprints }
 use text { str_vec_push, sarif_security_severity, render_text_report, render_junit_report, write_file }
 use rules { rule_help_uri, rule_short_description, rule_full_description }
 use report.jsonout { render_json_text, render_json_stats_text, render_sarif_text, render_json_unscanned_text, sarif_with_unscanned }

@@ -23,7 +23,6 @@ use report.dedup { collapse_findings }
 use report.jsonout { char_code_of }
 use report.github { render_github_summary, render_github_annotations, render_github_unscanned }
 use config { resolve_config_text, union_strs, filter_ignored, config_skip_rules }
-use lacan_shim { git_changed_files, git_is_repo }
 use text {
     split_csv, str_vec_push, filter_paths, cli_args, process_exit, print_line,
     eprint_line, tool_version, read_text, write_file, unscanned_reason, clock_millis }
@@ -493,6 +492,10 @@ scan_path_with_stats(opts) -> ScanResult = {
     }
     i mut:= 0
     while i < len(files) {
+        if i > 0 && i % 1000 == 0 {
+            total_files := len(files)
+            eprint_line("scanned {i} of {total_files} files")
+        }
         path := files[i]
         class := classify(path)
         reason mut:= unscanned_reason(path)
@@ -666,6 +669,18 @@ emit_github(result, opts) = {
     }
 }
 
+scan_timing_line(count: int, elapsed: int) -> str = {
+    whole := elapsed / 1000
+    frac := (elapsed % 1000) / 100
+    files := if count == 1 { "file" } else { "files" }
+    "scanned {count} {files} in {whole}.{frac}s"
+}
+
+test "scan timing line" = {
+    assert_eq(scan_timing_line(3, 1250), "scanned 3 files in 1.2s")
+    assert_eq(scan_timing_line(1, 0), "scanned 1 file in 0.0s")
+}
+
 pub main() = {
     argv := cli_args()
     opts := parse_args(argv)
@@ -678,12 +693,15 @@ pub main() = {
         process_exit(0)
     }
 
+    scan_started := clock_millis()
     result := scan_path_with_stats(opts)
+    scan_elapsed := clock_millis() - scan_started
     if result.files_scanned == 0 {
         eprint_line(empty_scan_warning(opts))
     }
     emit_reports(result, opts)
     emit_github(result, opts)
+    eprint_line(scan_timing_line(result.files_scanned, scan_elapsed))
 
     failing := count_exit_failing(result.findings, opts.fail_on)
     if failing > 0 && !opts.soft_fail {
@@ -1042,4 +1060,105 @@ test "empty_scan_warning points at the path" = {
 test "empty_scan_warning names the base with --changed-only" = {
     opts := parse_args(argv4("scan", ".", "--changed-only", "main"))
     assert_eq(empty_scan_warning(opts), "lacan: no changed files to scan since main")
+}
+
+-- Git helpers for --changed-only (moved from lacan_shim in v12.7.0).
+
+git_strs() -> vec<str> = new()
+
+pub type GitResult = {
+    git_ok: bool
+    git_out: str
+}
+
+git_exec(root: str, args: vec<str>) -> GitResult = {
+    all := git_strs()
+    push(all, "-C")
+    push(all, "{root}")
+    for arg in args {
+        push(all, "{arg}")
+    }
+    match run("git", all) {
+        some(r) -> {
+            status := match get(r, "status") {
+                some(v) -> to_json(v)
+                none -> "-1"
+            }
+            out := match get(r, "stdout") {
+                some(v) -> match as_str(v) {
+                    some(s) -> "{s}"
+                    none -> ""
+                }
+                none -> ""
+            }
+            GitResult { git_ok: status == "0", git_out: "{out}" }
+        }
+        none -> GitResult { git_ok: false, git_out: "" }
+    }
+}
+
+pub git_is_repo(root: str) -> bool = {
+    args := git_strs()
+    push(args, "rev-parse")
+    push(args, "--is-inside-work-tree")
+    r := git_exec(root, args)
+    r.git_ok && eq_ignore_case(trim(r.git_out), "true")
+}
+
+git_names(root: str, base: str, head: str) -> GitResult = {
+    args := git_strs()
+    push(args, "diff")
+    push(args, "--name-only")
+    push(args, "--diff-filter=ACMR")
+    push(args, "{base}")
+    if head != "" {
+        push(args, "{head}")
+    }
+    git_exec(root, args)
+}
+
+parse_git_name_list(root: str, stdout: str) -> vec<str> = {
+    out := git_strs()
+    for line in lines(stdout) {
+        rel := "{line}"
+        if rel != "" {
+            p := path_join(root, rel)
+            if path_is_file(p) {
+                push(out, "{p}")
+            }
+        }
+    }
+    sort(out)
+    dedup(out)
+    out
+}
+
+pub git_changed_files(root: str, base: str) -> vec<str> = {
+    canonical := if path_is_file(root) {
+        parent := path_parent(root)
+        "{parent}"
+    } else {
+        "{root}"
+    }
+    if !git_is_repo(canonical) {
+        git_strs()
+    } else {
+        b := if base == "" { "HEAD~1" } else { "{base}" }
+        first := git_names(canonical, b, "HEAD")
+        if first.git_ok {
+            parse_git_name_list(canonical, first.git_out)
+        } else {
+            second := git_names(canonical, "{b}...HEAD", "")
+            if second.git_ok {
+                parse_git_name_list(canonical, second.git_out)
+            } else {
+                git_strs()
+            }
+        }
+    }
+}
+
+test "git_is_repo false for missing directory" = {
+    assert_eq(git_is_repo("/nonexistent/lacan/repo"), false)
+    assert_eq(len(git_changed_files("/nonexistent/lacan/repo", "")), 0)
 }
