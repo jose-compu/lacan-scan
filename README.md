@@ -14,6 +14,7 @@
   <a href="https://crisp-lang.org/"><img src="https://img.shields.io/badge/Crisp-1.18.0-C9A96A?labelColor=2E4A3F" alt="Crisp 1.18.0" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-12.7.1-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 12.7.1" /></a>
   <a href="https://crates.io/crates/lacan-scan"><img src="https://img.shields.io/crates/v/lacan-scan?label=crates.io&color=2E4A3F" alt="crates.io lacan-scan" /></a>
+  <a href="https://github.com/jose-compu/homebrew-tap/blob/main/Formula/lacan-scan.rb"><img src="https://img.shields.io/badge/Homebrew-jose--compu%2Ftap-2E4A3F?labelColor=C9A96A" alt="Homebrew lacan-scan" /></a>
   <a href="https://github.com/marketplace/actions/lacan-scan"><img src="https://img.shields.io/badge/Marketplace-lacan--scan-2E4A3F?labelColor=C9A96A" alt="GitHub Marketplace" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/blob/main/action.yml"><img src="https://img.shields.io/badge/Action-lacan--scan%40v12-2088FF?logo=githubactions&logoColor=white" alt="GitHub Action @v12" /></a>
   <a href="https://jose-compu.github.io/lacan-scan/"><img src="https://img.shields.io/badge/pages-live-2E4A3F?labelColor=C9A96A" alt="GitHub Pages" /></a>
@@ -71,6 +72,15 @@ jobs:
 
 The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v12` (tracks `v12.*`; earlier majors `@v1`–`@v11` remain). Pin binary `version: "12.7.1"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`). Since v12.2.0 the Action also writes a job summary and inline annotations (inputs `summary`, `annotations`, `annotation-limit`) and collapses duplicate findings (input `dedup`); see v12.2.0 below.
 
+**Run the same scan locally** with Homebrew (macOS on Apple Silicon and Linux on x86_64 or ARM64):
+
+```bash
+brew install jose-compu/tap/lacan-scan
+lacan scan . --fail-on HIGH
+```
+
+Alternatively, install from crates.io with `cargo install lacan-scan --locked`.
+
 **Marketplace listing:** [lacan-scan](https://github.com/marketplace/actions/lacan-scan) (README images use tagged assets for reliable rendering).
 
 <p align="center">
@@ -94,7 +104,7 @@ lacan --version
 lacan scan . --fail-on HIGH
 ```
 
-The [GitHub Release](https://github.com/jose-compu/lacan-scan/releases) binary and the `@v12` Action are the reference install paths. The crates.io package is published from the release workflow when [Trusted Publishing](https://crates.io/docs/trusted-publishing/) is enabled for this repository; until then `cargo install lacan-scan` may lag behind the latest GitHub Release. Maintainers publish from the repo root with `./scripts/publish-crates.sh` (dry run), then `./scripts/publish-crates.sh --execute` (publishes `lacan_shim` first); do not run bare `cargo publish` inside `target/rust`.
+The [GitHub Release](https://github.com/jose-compu/lacan-scan/releases) binary and the `@v12` Action are the reference install paths. The `lacan-scan` and `lacan_shim` packages are available on [crates.io](https://crates.io/crates/lacan-scan). Maintainers publish from the repo root with `./scripts/publish-crates.sh` (dry run), then `./scripts/publish-crates.sh --execute` (publishes `lacan_shim` first); do not run bare `cargo publish` inside `target/rust`.
 
 **Release binary:** download `lacan-<triple>.tar.gz` from [Releases](https://github.com/jose-compu/lacan-scan/releases), verify the `.sha256`, extract, and put `lacan` on your `PATH`.
 
