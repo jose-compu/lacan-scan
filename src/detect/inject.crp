@@ -20,7 +20,8 @@ first_finding_is_high(fs: vec<Finding>) = {
 finding_is_high(f) = {
     severity_rank(f.severity) >= severity_rank(Severity.High)
 }
-use lacan_shim { chat_template_issue, prompt_sink_line }
+use lacan_shim { chat_template_issue }
+use detect.prompt { prompt_sink_line }
 use text { re_find_line, re_find_lines, re_is_match, path_basename, path_extension, read_text, line_is_hidden_markup }
 
 -- v7.2 experimental: retrieved or user data reaches a system prompt (same function).

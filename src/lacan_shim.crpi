@@ -1,15 +1,29 @@
--- Sidecar extern rust decls for lacan_shim (Crisp #116 / #168 json).
+-- Sidecar extern rust decls for lacan_shim (Crisp #116 / #168 / #178).
 
 extern rust lacan_shim {
+    type Ast
+    ast_parse(path: str, text: str) -> Ast
+    ast_parse_python(text: str) -> Ast
+    ast_ok(a: Ast) -> bool
+    ast_has_error(a: Ast) -> bool
+    ast_node_count(a: Ast) -> int
+    ast_kind(a: Ast, id: int) -> str
+    ast_text(a: Ast, id: int) -> str
+    ast_is_named(a: Ast, id: int) -> bool
+    ast_parent(a: Ast, id: int) -> int
+    ast_children(a: Ast, id: int) -> vec<int>
+    ast_named_children(a: Ast, id: int) -> vec<int>
+    ast_field(a: Ast, id: int, name: str) -> int
+    ast_fields(a: Ast, id: int, name: str) -> vec<int>
+    ast_start_byte(a: Ast, id: int) -> int
+    ast_end_byte(a: Ast, id: int) -> int
+    ast_start_line(a: Ast, id: int) -> int
     safetensors_header_issue(path: str) -> str
     safetensors_diff_issue(path: str, base_ref: str) -> str
     gguf_header_issue(path: str) -> str
     gguf_chat_templates(path: str) -> vec<str>
     model_format_issue(path: str) -> str
     chat_template_issue(text: str) -> str
-    llm_sink_line(path: str, text: str) -> int
-    prompt_sink_line(path: str, text: str) -> int
-    model_load_hits(path: str, text: str) -> vec<str>
     unsafe_deser_hits(path: str, text: str) -> vec<str>
     regex_match_lines(pattern: str, text: str) -> vec<int>
     mono_millis() -> int

@@ -1,0 +1,686 @@
+-- lacan:skip=AIS203:pattern literals and unit tests in this module
+-- AIS203: model and data loads at real call sites.
+-- Migrated from crates/lacan_shim/src/model_load.rs in v12.7.1 using Crisp 1.18 opaque Ast + map<str, str>.
+
+use lacan_shim {
+    Ast, ast_parse_python, ast_ok, ast_node_count, ast_kind, ast_text,
+    ast_named_children, ast_field, ast_fields, ast_parent, ast_start_byte,
+    ast_end_byte, ast_start_line
+}
+use report.jsonout { char_code_of }
+
+node_in_docstring(a: Ast, id: int) -> bool = {
+    n_start := ast_start_byte(a, id)
+    n_end := ast_end_byte(a, id)
+    cur mut:= ast_parent(a, id)
+    while cur >= 0 {
+        pk := ast_kind(a, cur)
+        if pk == "module" || pk == "class_definition" || pk == "function_definition" {
+            body := ast_field(a, cur, "body")
+            if body >= 0 {
+                bn := ast_named_children(a, body)
+                if len(bn) > 0 && ast_kind(a, bn[0]) == "expression_statement" {
+                    en := ast_named_children(a, bn[0])
+                    if len(en) > 0 {
+                        ek := ast_kind(a, en[0])
+                        if (ek == "string" || ek == "concatenated_string")
+                            && n_start >= ast_start_byte(a, en[0])
+                            && n_end <= ast_end_byte(a, en[0]) {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        cur = ast_parent(a, cur)
+    }
+    false
+}
+
+NO_STR = "\u{0}"
+
+string_value(a: Ast, id: int) -> str = {
+    if ast_kind(a, id) != "string" {
+        return NO_STR
+    }
+    parts := new()
+    for ch in ast_named_children(a, id) {
+        ck := ast_kind(a, ch)
+        if ck == "interpolation" {
+            return NO_STR
+        }
+        if ck != "string_start" && ck != "string_end" {
+            push(parts, ast_text(a, ch))
+        }
+    }
+    join(parts, "")
+}
+
+jget(v: json, k: str) -> ?json = get(v, k)
+
+dict_lookup(a: Ast, dict_id: int, name: str) -> int = {
+    for pair in ast_named_children(a, dict_id) {
+        if ast_kind(a, pair) == "pair" {
+            k_id := ast_field(a, pair, "key")
+            if k_id >= 0 {
+                ks := string_value(a, k_id)
+                if ks != NO_STR && ks == name {
+                    return ast_field(a, pair, "value")
+                }
+            }
+        }
+    }
+    0 - 1
+}
+
+kwarg(a: Ast, call_id: int, name: str) -> int = {
+    args := ast_field(a, call_id, "arguments")
+    if args < 0 {
+        return 0 - 1
+    }
+    if ast_kind(a, args) == "dictionary" {
+        return dict_lookup(a, args, name)
+    }
+    for arg in ast_named_children(a, args) {
+        ak := ast_kind(a, arg)
+        if ak == "keyword_argument" {
+            key_id := ast_field(a, arg, "name")
+            if key_id >= 0 && ast_text(a, key_id) == name {
+                return ast_field(a, arg, "value")
+            }
+        } else if ak == "dictionary_splat" {
+            for inner in ast_named_children(a, arg) {
+                if ast_kind(a, inner) == "dictionary" {
+                    found := dict_lookup(a, inner, name)
+                    if found >= 0 {
+                        return found
+                    }
+                }
+            }
+        }
+    }
+    0 - 1
+}
+
+positional(a: Ast, call_id: int, index: int) -> int = {
+    args := ast_field(a, call_id, "arguments")
+    if args < 0 {
+        return 0 - 1
+    }
+    pos mut:= 0
+    for arg in ast_named_children(a, args) {
+        ak := ast_kind(a, arg)
+        if ak != "keyword_argument" && ak != "dictionary_splat" && ak != "list_splat" && ak != "comment" {
+            if pos == index {
+                return arg
+            }
+            pos = pos + 1
+        }
+    }
+    0 - 1
+}
+
+is_hex_char(c: char) -> bool = {
+    k := char_code_of(c)
+    (k >= 48 && k <= 57) || (k >= 97 && k <= 102) || (k >= 65 && k <= 70)
+}
+
+is_commit(s: str) -> bool = {
+    cs := chars(s)
+    if len(cs) != 40 {
+        return false
+    }
+    for c in cs {
+        if !is_hex_char(c) {
+            return false
+        }
+    }
+    true
+}
+
+remote_pinned(a: Ast, call_id: int) -> bool = {
+    r0 := kwarg(a, call_id, "code_revision")
+    rev := if r0 >= 0 { r0 } else { kwarg(a, call_id, "revision") }
+    if rev < 0 {
+        return false
+    }
+    s := string_value(a, rev)
+    s != NO_STR && is_commit(s)
+}
+
+plain_pinned(a: Ast, call_id: int) -> bool = {
+    r1 := kwarg(a, call_id, "revision")
+    if r1 >= 0 && ast_text(a, r1) != "None" {
+        return true
+    }
+    r2 := kwarg(a, call_id, "commit_hash")
+    if r2 >= 0 && ast_text(a, r2) != "None" {
+        return true
+    }
+    r3 := kwarg(a, call_id, "hub_kwargs")
+    r3 >= 0 && ast_text(a, r3) != "None"
+}
+
+collect_imports(a: Ast, n: int) -> map<str, str> = {
+    aliases := map_new()
+    i mut:= 0
+    while i < n {
+        k := ast_kind(a, i)
+        if k == "import_from_statement" {
+            mod_id := ast_field(a, i, "module_name")
+            if mod_id >= 0 {
+                m := ast_text(a, mod_id)
+                for item in ast_fields(a, i, "name") {
+                    ik := ast_kind(a, item)
+                    if ik == "aliased_import" {
+                        nm := ast_field(a, item, "name")
+                        al := ast_field(a, item, "alias")
+                        if nm >= 0 && al >= 0 {
+                            insert(aliases, ast_text(a, al), "{m}.{ast_text(a, nm)}")
+                        }
+                    } else if ik == "dotted_name" {
+                        nm_s := ast_text(a, item)
+                        insert(aliases, nm_s, "{m}.{nm_s}")
+                    }
+                }
+            }
+        } else if k == "import_statement" {
+            for item in ast_named_children(a, i) {
+                if ast_kind(a, item) == "aliased_import" {
+                    nm := ast_field(a, item, "name")
+                    al := ast_field(a, item, "alias")
+                    if nm >= 0 && al >= 0 {
+                        insert(aliases, ast_text(a, al), ast_text(a, nm))
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    aliases
+}
+
+resolve_alias(name: str, aliases: map<str, str>) -> str = {
+    parts := split(name, ".")
+    head := parts[0]
+    match get(aliases, head) {
+        some(full) -> {
+            if len(parts) > 1 {
+                rest_parts := new()
+                i mut:= 1
+                while i < len(parts) {
+                    push(rest_parts, parts[i])
+                    i = i + 1
+                }
+                "{full}." ++ join(rest_parts, ".")
+            } else {
+                "{full}"
+            }
+        }
+        none -> "{name}"
+    }
+}
+
+is_vllm_name(name: str) -> bool = {
+    name == "vllm.LLM"
+        || name == "vllm.EngineArgs"
+        || name == "vllm.AsyncEngineArgs"
+        || name == "vllm.AsyncLLMEngine"
+        || name == "vllm.engine.arg_utils.EngineArgs"
+        || name == "vllm.engine.arg_utils.AsyncEngineArgs"
+        || name == "vllm.LLM.from_engine_args"
+}
+
+classify_call(a: Ast, call_id: int, aliases: map<str, str>, hf: bool, vllm: bool, tokenizers: bool, hub: bool, datasets: bool) -> str = {
+    func := ast_field(a, call_id, "function")
+    if func < 0 {
+        return ""
+    }
+    raw := ast_text(a, func)
+    name := resolve_alias(raw, aliases)
+    fk := ast_kind(a, func)
+    recv mut:= ""
+    method mut:= raw
+    if fk == "attribute" {
+        r_id := ast_field(a, func, "object")
+        m_id := ast_field(a, func, "attribute")
+        if r_id < 0 || m_id < 0 {
+            return ""
+        }
+        recv = ast_text(a, r_id)
+        method = ast_text(a, m_id)
+    }
+
+    flag := kwarg(a, call_id, "trust_remote_code")
+    trust := flag >= 0 && ast_kind(a, flag) == "true"
+
+    if method == "load_dataset" && datasets && (name == "datasets.load_dataset" || starts_with(name, "datasets.") || raw == "load_dataset") {
+        return if trust { "dataset" } else { "" }
+    }
+
+    if vllm && is_vllm_name(name) {
+        if trust {
+            return if remote_pinned(a, call_id) { "remote-pinned" } else { "remote" }
+        }
+        return ""
+    }
+
+    if hub && (name == "huggingface_hub.hf_hub_download" || name == "hf_hub_download") {
+        if plain_pinned(a, call_id) {
+            return ""
+        }
+        f0 := kwarg(a, call_id, "filename")
+        f_id := if f0 >= 0 { f0 } else { positional(a, call_id, 1) }
+        if f_id < 0 {
+            return ""
+        }
+        fs := string_value(a, f_id)
+        file := if fs != NO_STR { to_lower(fs) } else { "" }
+        if ends_with(file, ".json") || ends_with(file, ".safetensors") {
+            return "data"
+        }
+        return ""
+    }
+
+    if method != "from_pretrained" || fk != "attribute" {
+        return ""
+    }
+    resolved_recv := resolve_alias(recv, aliases)
+    is_tok := tokenizers && (resolved_recv == "tokenizers.Tokenizer" || (recv == "Tokenizer" && !contains(aliases, "Tokenizer")))
+    if is_tok {
+        if trust {
+            return if remote_pinned(a, call_id) { "remote-pinned" } else { "remote" }
+        }
+        return if plain_pinned(a, call_id) { "" } else { "data" }
+    }
+
+    if !hf {
+        return ""
+    }
+    lower := to_lower(recv)
+    if !(starts_with(lower, "auto") || lower == "pipeline" || contains(lower, "pretrainedmodel")) {
+        return ""
+    }
+    if trust {
+        if remote_pinned(a, call_id) { "remote-pinned" } else { "remote" }
+    } else if !plain_pinned(a, call_id) {
+        "unpinned"
+    } else {
+        ""
+    }
+}
+
+trim_ws_start(s: str) -> str = {
+    cs := chars(s)
+    n := len(cs)
+    lo mut:= 0
+    while lo < n && (cs[lo] == ' ' || cs[lo] == '	' || cs[lo] == '
+' || cs[lo] == '
+') {
+        lo = lo + 1
+    }
+    parts := new()
+    i mut:= lo
+    while i < n {
+        push(parts, "{cs[i]}")
+        i = i + 1
+    }
+    join(parts, "")
+}
+
+trim_ws_end(s: str) -> str = {
+    cs := chars(s)
+    hi mut:= len(cs)
+    while hi > 0 && (cs[hi - 1] == ' ' || cs[hi - 1] == '	' || cs[hi - 1] == '
+' || cs[hi - 1] == '
+') {
+        hi = hi - 1
+    }
+    parts := new()
+    i mut:= 0
+    while i < hi {
+        push(parts, "{cs[i]}")
+        i = i + 1
+    }
+    join(parts, "")
+}
+
+trim_chars(s: str, bad: str) -> str = {
+    cs := chars(s)
+    lo mut:= 0
+    hi mut:= len(cs)
+    while lo < hi && contains(bad, "{cs[lo]}") {
+        lo = lo + 1
+    }
+    while hi > lo && contains(bad, "{cs[hi - 1]}") {
+        hi = hi - 1
+    }
+    parts := new()
+    i mut:= lo
+    while i < hi {
+        push(parts, "{cs[i]}")
+        i = i + 1
+    }
+    join(parts, "")
+}
+
+cli_pinned(args: vec<str>) -> bool = {
+    revision mut:= ""
+    code_revision mut:= ""
+    n := len(args)
+    i mut:= 0
+    while i < n {
+        a := trim_chars(args[i], "\"',\\")
+        if a == "--revision" && i + 1 < n {
+            revision = trim_chars(args[i + 1], "\"',]\\;")
+        } else if starts_with(a, "--revision=") {
+            revision = trim_chars(replace(a, "--revision=", ""), "\"'")
+        }
+        if a == "--code-revision" && i + 1 < n {
+            code_revision = trim_chars(args[i + 1], "\"',]\\;")
+        } else if starts_with(a, "--code-revision=") {
+            code_revision = trim_chars(replace(a, "--code-revision=", ""), "\"'")
+        }
+        i = i + 1
+    }
+    chosen := if code_revision != "" { code_revision } else { revision }
+    is_commit(chosen)
+}
+
+scan_python(text: str, out_lines: vec<int>, out_kinds: vec<str>) = {
+    if !contains(text, "from_pretrained")
+        && !contains(text, "trust_remote_code")
+        && !contains(text, "trust-remote-code")
+        && !contains(text, "hf_hub_download") {
+        return ()
+    }
+    a := ast_parse_python(text)
+    if !ast_ok(a) {
+        return ()
+    }
+    n := ast_node_count(a)
+    aliases := collect_imports(a, n)
+    hf := contains(text, "transformers") || contains(text, "huggingface_hub")
+    vllm := contains(text, "vllm")
+    tokenizers := contains(text, "tokenizers")
+    hub := contains(text, "huggingface_hub") || contains(text, "hf_hub_download")
+    datasets := contains(text, "datasets")
+
+    i mut:= 0
+    while i < n {
+        k := ast_kind(a, i)
+        if k == "call" && !node_in_docstring(a, i) {
+            kind := classify_call(a, i, aliases, hf, vllm, tokenizers, hub, datasets)
+            if kind != "" {
+                push(out_lines, ast_start_line(a, i))
+                push(out_kinds, kind)
+            }
+        }
+        if k == "list" || k == "tuple" {
+            items := ast_named_children(a, i)
+            found_idx mut:= 0 - 1
+            ii mut:= 0
+            while ii < len(items) && found_idx < 0 {
+                s := string_value(a, items[ii])
+                if s != NO_STR && (s == "--trust-remote-code" || s == "--trust-remote-code=true") {
+                    found_idx = ii
+                }
+                ii = ii + 1
+            }
+            if found_idx >= 0 && !node_in_docstring(a, i) {
+                args := new()
+                for it in items {
+                    s := string_value(a, it)
+                    if s != NO_STR {
+                        push(args, s)
+                    }
+                }
+                pinned := cli_pinned(args)
+                push(out_lines, ast_start_line(a, items[found_idx]))
+                push(out_kinds, if pinned { "cli-pinned" } else { "cli-remote" })
+            }
+        }
+        i = i + 1
+    }
+}
+
+scan_cli(text: str, out_lines: vec<int>, out_kinds: vec<str>) = {
+    ls := lines(text)
+    n := len(ls)
+    i mut:= 0
+    while i < n {
+        start := i
+        cmd_parts := new()
+        cont mut:= true
+        while cont {
+            push(cmd_parts, ls[i])
+            if ends_with(trim_ws_end(ls[i]), "\\") && i + 1 < n {
+                i = i + 1
+            } else {
+                cont = false
+            }
+        }
+        i = i + 1
+        if !starts_with(trim_ws_start(ls[start]), "#") {
+            command := join(cmd_parts, " ")
+            for seg1 in split(command, "&&") {
+                for seg in split(seg1, ";") {
+                    args := new()
+                    has_flag mut:= false
+                    for tok in split_whitespace(seg) {
+                        a0 := trim_chars(tok, "[]\"',")
+                        a := trim_ws_end(trim_chars(a0, "\\"))
+                        if a == "--trust-remote-code" || a == "--trust-remote-code=true" || a == "--trust-remote-code=True" {
+                            has_flag = true
+                        }
+                        push(args, a)
+                    }
+                    if has_flag {
+                        push(out_lines, start + 1)
+                        push(out_kinds, if cli_pinned(args) { "cli-pinned" } else { "cli-remote" })
+                    }
+                }
+            }
+        }
+    }
+}
+
+json_escape_inner(s: str) -> str = {
+    parts := new()
+    for c in chars(s) {
+        if c == '\\' {
+            push(parts, "\\\\")
+        } else if c == '"' {
+            push(parts, "\\\"")
+        } else if c == '\n' {
+            push(parts, "\\n")
+        } else if c == '\r' {
+            push(parts, "\\r")
+        } else if c == '\t' {
+            push(parts, "\\t")
+        } else {
+            push(parts, "{c}")
+        }
+    }
+    join(parts, "")
+}
+
+scan_notebook(text: str, out_lines: vec<int>, out_kinds: vec<str>) = {
+    val := match parse_json(text) {
+        some(v) -> v
+        none -> return ()
+    }
+    cells := match jget(val, "cells") {
+        some(c) -> c
+        none -> return ()
+    }
+    nb := lines(text)
+    nb_len := len(nb)
+    search mut:= 0
+
+    shared_lines := new()
+    all_cells := new()
+    ci mut:= 0
+    more_cells mut:= true
+    while more_cells {
+        match get_index(cells, ci) {
+            none -> more_cells = false
+            some(cell) -> {
+                ci = ci + 1
+                ctype := match jget(cell, "cell_type") {
+                    some(t) -> match as_str(t) {
+                        some(s) -> s
+                        none -> ""
+                    }
+                    none -> ""
+                }
+                if ctype == "code" {
+                    cell_text_parts := new()
+                    match jget(cell, "source") {
+                        some(src) -> {
+                            match as_str(src) {
+                                some(s) -> push(cell_text_parts, s)
+                                none -> {
+                                    si mut:= 0
+                                    more_src mut:= true
+                                    while more_src {
+                                        match get_index(src, si) {
+                                            none -> more_src = false
+                                            some(item) -> {
+                                                si = si + 1
+                                                match as_str(item) {
+                                                    some(s) -> push(cell_text_parts, s)
+                                                    none -> ()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        none -> ()
+                    }
+                    cell_joined := join(cell_text_parts, "")
+                    for l in lines(cell_joined) {
+                        t := trim_ws_start(l)
+                        if starts_with(t, "import ") || starts_with(t, "from ") {
+                            push(shared_lines, trim_ws_end(t))
+                        }
+                    }
+                    push(all_cells, cell_joined)
+                }
+            }
+        }
+    }
+
+    prefix := len(shared_lines)
+    shared_prefix := if prefix > 0 { join(shared_lines, "\n") ++ "\n" } else { "" }
+
+    for cell_joined in all_cells {
+        ls := lines(cell_joined)
+        code_lines := new()
+        for l in ls {
+            t := trim_ws_start(l)
+            if starts_with(t, "%") || starts_with(t, "!") {
+                push(code_lines, "#")
+            } else {
+                push(code_lines, l)
+            }
+        }
+        code := shared_prefix ++ join(code_lines, "\n") ++ "\n"
+        c_lines := new()
+        c_kinds := new()
+        scan_python(code, c_lines, c_kinds)
+        hi mut:= 0
+        while hi < len(c_lines) {
+            line := c_lines[hi]
+            kind := c_kinds[hi]
+            hi = hi + 1
+            if line <= prefix {
+                continue
+            }
+            idx := line - prefix - 1
+            raw := if idx >= 0 && idx < len(ls) { trim(ls[idx]) } else { "" }
+            inner := json_escape_inner(raw)
+            mapped mut:= 0 - 1
+            if raw != "" {
+                k mut:= search
+                while k < nb_len && mapped < 0 {
+                    if contains(nb[k], inner) || contains(nb[k], raw) {
+                        mapped = k
+                    }
+                    k = k + 1
+                }
+            }
+            if mapped < 0 {
+                mapped = if nb_len == 0 {
+                    0
+                } else if search < nb_len {
+                    search
+                } else {
+                    nb_len - 1
+                }
+            }
+            search = mapped
+            push(out_lines, mapped + 1)
+            push(out_kinds, kind)
+        }
+    }
+}
+
+sort_hits(ls: vec<int>, ks: vec<str>) -> vec<str> = {
+    n := len(ls)
+    used := new()
+    i mut:= 0
+    while i < n {
+        push(used, false)
+        i = i + 1
+    }
+    out := new()
+    c mut:= 0
+    while c < n {
+        best mut:= 0 - 1
+        j mut:= 0
+        while j < n {
+            if !used[j] {
+                if best < 0 || ls[j] < ls[best] {
+                    best = j
+                }
+            }
+            j = j + 1
+        }
+        used[best] = true
+        push(out, "{ls[best]}|{ks[best]}")
+        c = c + 1
+    }
+    out
+}
+
+pub model_load_hits(path: str, text: str) -> vec<str> = {
+    norm := replace(path, "\\", "/")
+    parts := split(norm, "/")
+    base := to_lower(parts[len(parts) - 1])
+    bparts := split(base, ".")
+    ext := bparts[len(bparts) - 1]
+    out_lines := new()
+    out_kinds := new()
+    if ext == "py" {
+        scan_python(text, out_lines, out_kinds)
+    } else if ext == "ipynb" {
+        scan_notebook(text, out_lines, out_kinds)
+    } else if contains(text, "--trust-remote-code")
+        && (ext == "sh" || ext == "bash" || ext == "zsh" || ext == "yml" || ext == "yaml" || ext == "toml"
+            || base == "dockerfile" || starts_with(base, "dockerfile.") || ends_with(base, ".dockerfile")
+            || base == "containerfile" || base == "makefile") {
+        scan_cli(text, out_lines, out_kinds)
+    }
+    sort_hits(out_lines, out_kinds)
+}
+
+test "model_load_hits detects unpinned and remote" = {
+    code := "from transformers import AutoModel\nAutoModel.from_pretrained('m', trust_remote_code=True)\nAutoModel.from_pretrained('m')\n"
+    hits := model_load_hits("train.py", code)
+    assert_eq(len(hits), 2)
+    assert_eq(hits[0], "2|remote")
+    assert_eq(hits[1], "3|unpinned")
+}
