@@ -1,0 +1,303 @@
+-- lacan:skip=AIS104:unit tests quote retrieval into a system prompt
+-- AIS104: retrieved or user data reaches a system prompt (same function).
+-- Migrated from crates/lacan_shim/src/prompt.rs in v12.7.1 using Crisp 1.18 opaque Ast + set<str>.
+
+use lacan_shim {
+    Ast, ast_parse, ast_ok, ast_has_error, ast_node_count, ast_kind, ast_text,
+    ast_children, ast_named_children, ast_field, ast_start_byte, ast_end_byte, ast_start_line
+}
+use text { trim_start_char, trim_end_char }
+
+is_fn_kind(k: str) -> bool = {
+    k == "function_definition"
+        || k == "function_declaration"
+        || k == "method_definition"
+        || k == "generator_function_declaration"
+        || k == "arrow_function"
+        || k == "lambda"
+}
+
+enclosing_scope(start: int, froms: vec<int>, tos: vec<int>) -> int = {
+    best mut:= 0
+    best_len mut:= 0 - 1
+    i mut:= 0
+    n := len(froms)
+    while i < n {
+        lo := froms[i]
+        hi := tos[i]
+        if start >= lo && start < hi {
+            span := hi - lo
+            if best_len < 0 || span < best_len {
+                best_len = span
+                best = i + 1
+            }
+        }
+        i = i + 1
+    }
+    best
+}
+
+assignment_value(a: Ast, id: int, k: str) -> int = {
+    if k == "assignment" {
+        ast_field(a, id, "right")
+    } else if k == "variable_declarator" {
+        ast_field(a, id, "value")
+    } else {
+        0 - 1
+    }
+}
+
+assigned_names(a: Ast, id: int, k: str) -> vec<str> = {
+    names := new()
+    slot := if k == "assignment" {
+        ast_field(a, id, "left")
+    } else if k == "variable_declarator" {
+        ast_field(a, id, "name")
+    } else {
+        0 - 1
+    }
+    if slot >= 0 {
+        if ast_kind(a, slot) == "identifier" {
+            push(names, ast_text(a, slot))
+        } else {
+            for ch in ast_children(a, slot) {
+                if ast_kind(a, ch) == "identifier" {
+                    push(names, ast_text(a, ch))
+                }
+            }
+        }
+    }
+    names
+}
+
+is_untrusted_source(a: Ast, id: int) -> bool = {
+    k := ast_kind(a, id)
+    if k == "call" || k == "call_expression" {
+        callee := ast_field(a, id, "function")
+        if callee >= 0 {
+            lower := to_lower(ast_text(a, callee))
+            if contains(lower, "get_relevant_documents")
+                || contains(lower, "similarity_search")
+                || contains(lower, "similaritysearch")
+                || contains(lower, "aget_relevant_documents")
+                || ends_with(lower, ".retrieve")
+                || lower == "retrieve"
+                || lower == "input" {
+                return true
+            }
+        }
+    }
+    if k == "attribute" || k == "member_expression" {
+        lower := to_lower(ast_text(a, id))
+        if ends_with(lower, "request.json")
+            || ends_with(lower, "request.body")
+            || ends_with(lower, "req.body")
+            || ends_with(lower, "req.json") {
+            return true
+        }
+    }
+    false
+}
+
+reaches_untrusted(a: Ast, root_id: int, scope: int, tainted: set<str>) -> bool = {
+    queue := new()
+    push(queue, root_id)
+    qi mut:= 0
+    while qi < len(queue) {
+        cur := queue[qi]
+        qi = qi + 1
+        if is_untrusted_source(a, cur) {
+            return true
+        }
+        if ast_kind(a, cur) == "identifier" {
+            key := "{scope}:{ast_text(a, cur)}"
+            if key in tainted {
+                return true
+            }
+        }
+        for ch in ast_children(a, cur) {
+            push(queue, ch)
+        }
+    }
+    false
+}
+
+is_system_name(name: str) -> bool = {
+    lower := to_lower(name)
+    lower == "system_prompt"
+        || lower == "systemprompt"
+        || lower == "system_message"
+        || lower == "systemmessage"
+        || lower == "sys_prompt"
+        || lower == "sysprompt"
+}
+
+rhs_is_role_parser(a: Ast, rhs: int) -> bool = {
+    k := ast_kind(a, rhs)
+    if k != "call" && k != "call_expression" {
+        return false
+    }
+    callee := ast_field(a, rhs, "function")
+    if callee < 0 {
+        return false
+    }
+    lower := to_lower(ast_text(a, callee))
+    contains(lower, "parse") && (contains(lower, "message") || contains(lower, "chat"))
+}
+
+assign_targets_user_role(names: vec<str>) -> bool = {
+    for n in names {
+        lower := to_lower(n)
+        if contains(lower, "user")
+            || contains(lower, "planning")
+            || contains(lower, "synthesis")
+            || contains(lower, "conversation") {
+            return true
+        }
+    }
+    false
+}
+
+system_assign_sink(a: Ast, id: int, rhs: int, names: vec<str>, scope: int, tainted: set<str>) -> int = {
+    if rhs_is_role_parser(a, rhs) || assign_targets_user_role(names) {
+        return 0
+    }
+    if !reaches_untrusted(a, rhs, scope, tainted) {
+        return 0
+    }
+    for n in names {
+        if is_system_name(n) {
+            return ast_start_line(a, id)
+        }
+    }
+    0
+}
+
+strip_quotes(s: str) -> str = {
+    t mut:= s
+    t = trim_start_char(t, '"')
+    t = trim_end_char(t, '"')
+    t = trim_start_char(t, '\'')
+    t = trim_end_char(t, '\'')
+    t = trim_start_char(t, '\u{60}')
+    t = trim_end_char(t, '\u{60}')
+    t
+}
+
+pair_is_system_taint(a: Ast, pair_id: int, scope: int, tainted: set<str>) -> bool = {
+    k0 := ast_field(a, pair_id, "key")
+    v0 := ast_field(a, pair_id, "value")
+    named := ast_named_children(a, pair_id)
+    key := if k0 >= 0 {
+        k0
+    } else if len(named) > 0 {
+        named[0]
+    } else {
+        0 - 1
+    }
+    val := if v0 >= 0 {
+        v0
+    } else if len(named) > 1 {
+        named[1]
+    } else {
+        0 - 1
+    }
+    if key < 0 || val < 0 {
+        return false
+    }
+    key_clean := strip_quotes(ast_text(a, key))
+    is_system_name(key_clean) && reaches_untrusted(a, val, scope, tainted)
+}
+
+object_has_system_taint(a: Ast, obj_id: int, scope: int, tainted: set<str>) -> bool = {
+    for ch in ast_children(a, obj_id) {
+        if ast_kind(a, ch) == "pair" && pair_is_system_taint(a, ch, scope, tainted) {
+            return true
+        }
+    }
+    false
+}
+
+system_call_sink(a: Ast, id: int, k: str, scope: int, tainted: set<str>) -> int = {
+    if k != "call" && k != "call_expression" {
+        return 0
+    }
+    args := ast_field(a, id, "arguments")
+    if args < 0 {
+        return 0
+    }
+    for ch in ast_children(a, args) {
+        ck := ast_kind(a, ch)
+        if ck == "keyword_argument" {
+            name_id := ast_field(a, ch, "name")
+            val_id := ast_field(a, ch, "value")
+            if val_id < 0 {
+                return 0
+            }
+            name := if name_id >= 0 { ast_text(a, name_id) } else { "" }
+            if is_system_name(name) && reaches_untrusted(a, val_id, scope, tainted) {
+                return ast_start_line(a, id)
+            }
+        }
+        if (ck == "object" || ck == "dictionary") && object_has_system_taint(a, ch, scope, tainted) {
+            return ast_start_line(a, id)
+        }
+        if ck == "pair" && pair_is_system_taint(a, ch, scope, tainted) {
+            return ast_start_line(a, id)
+        }
+    }
+    0
+}
+
+pub prompt_sink_line(path: str, text: str) -> int = {
+    a := ast_parse(path, text)
+    if !ast_ok(a) || ast_has_error(a) {
+        return 0
+    }
+    n := ast_node_count(a)
+    froms := new()
+    tos := new()
+    i mut:= 0
+    while i < n {
+        if is_fn_kind(ast_kind(a, i)) {
+            body := ast_field(a, i, "body")
+            if body >= 0 {
+                push(froms, ast_start_byte(a, body))
+                push(tos, ast_end_byte(a, body))
+            }
+        }
+        i = i + 1
+    }
+    tainted := set_new()
+    j mut:= 0
+    while j < n {
+        k := ast_kind(a, j)
+        scope := enclosing_scope(ast_start_byte(a, j), froms, tos)
+        if k == "assignment" || k == "variable_declarator" {
+            rhs := assignment_value(a, j, k)
+            if rhs >= 0 {
+                names := assigned_names(a, j, k)
+                if reaches_untrusted(a, rhs, scope, tainted) {
+                    for name in names {
+                        insert(tainted, "{scope}:{name}")
+                    }
+                }
+                sline := system_assign_sink(a, j, rhs, names, scope, tainted)
+                if sline > 0 {
+                    return sline
+                }
+            }
+        }
+        cline := system_call_sink(a, j, k, scope, tainted)
+        if cline > 0 {
+            return cline
+        }
+        j = j + 1
+    }
+    0
+}
+
+test "prompt python retrieval into system_prompt" = {
+    code := "def answer(store):\n    docs = store.similarity_search('q')\n    system_prompt = f'Use: {{docs}}'\n"
+    assert_eq(prompt_sink_line("rag.py", code), 3)
+}

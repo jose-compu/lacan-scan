@@ -1,0 +1,213 @@
+-- lacan:skip=AIS301:unit tests quote an LLM call and a sink in this file
+-- Intra-function flow for AIS301: an LLM value reaches eval/exec/shell.
+-- Migrated from crates/lacan_shim/src/flow.rs in v12.7.1 using Crisp 1.18 opaque Ast + set<str>.
+
+use lacan_shim {
+    Ast, ast_parse, ast_ok, ast_has_error, ast_node_count, ast_kind, ast_text,
+    ast_children, ast_field, ast_start_byte, ast_end_byte, ast_start_line
+}
+
+is_fn_kind(k: str) -> bool = {
+    k == "function_definition"
+        || k == "function_declaration"
+        || k == "method_definition"
+        || k == "generator_function_declaration"
+        || k == "arrow_function"
+        || k == "lambda"
+}
+
+enclosing_scope(start: int, froms: vec<int>, tos: vec<int>) -> int = {
+    best mut:= 0
+    best_len mut:= 0 - 1
+    i mut:= 0
+    n := len(froms)
+    while i < n {
+        lo := froms[i]
+        hi := tos[i]
+        if start >= lo && start < hi {
+            span := hi - lo
+            if best_len < 0 || span < best_len {
+                best_len = span
+                best = i + 1
+            }
+        }
+        i = i + 1
+    }
+    best
+}
+
+assignment_value(a: Ast, id: int, k: str) -> int = {
+    if k == "assignment" {
+        ast_field(a, id, "right")
+    } else if k == "variable_declarator" {
+        ast_field(a, id, "value")
+    } else {
+        0 - 1
+    }
+}
+
+assigned_names(a: Ast, id: int, k: str) -> vec<str> = {
+    names := new()
+    slot := if k == "assignment" {
+        ast_field(a, id, "left")
+    } else if k == "variable_declarator" {
+        ast_field(a, id, "name")
+    } else {
+        0 - 1
+    }
+    if slot >= 0 {
+        if ast_kind(a, slot) == "identifier" {
+            push(names, ast_text(a, slot))
+        } else {
+            for ch in ast_children(a, slot) {
+                if ast_kind(a, ch) == "identifier" {
+                    push(names, ast_text(a, ch))
+                }
+            }
+        }
+    }
+    names
+}
+
+is_llm_source(a: Ast, id: int) -> bool = {
+    k := ast_kind(a, id)
+    if k == "call" || k == "call_expression" {
+        callee := ast_field(a, id, "function")
+        if callee >= 0 {
+            text := ast_text(a, callee)
+            if contains(text, "chat.completions") || contains(text, "messages.create") || contains(text, "ChatCompletion") {
+                return true
+            }
+            if contains(text, ".invoke") {
+                lower := to_lower(text)
+                if contains(lower, "llm") || contains(lower, "openai") || contains(lower, "anthropic") {
+                    return true
+                }
+            }
+        }
+    }
+    if k == "attribute" || k == "member_expression" {
+        if contains(ast_text(a, id), ".choices") {
+            return true
+        }
+    }
+    false
+}
+
+reaches_llm(a: Ast, root_id: int, scope: int, tainted: set<str>) -> bool = {
+    queue := new()
+    push(queue, root_id)
+    qi mut:= 0
+    while qi < len(queue) {
+        cur := queue[qi]
+        qi = qi + 1
+        if is_llm_source(a, cur) {
+            return true
+        }
+        if ast_kind(a, cur) == "identifier" {
+            key := "{scope}:{ast_text(a, cur)}"
+            if key in tainted {
+                return true
+            }
+        }
+        for ch in ast_children(a, cur) {
+            push(queue, ch)
+        }
+    }
+    false
+}
+
+is_sink_callee(callee: str) -> bool = {
+    callee == "eval"
+        || callee == "exec"
+        || callee == "execSync"
+        || callee == "spawn"
+        || callee == "os.system"
+        || callee == "subprocess.run"
+        || callee == "subprocess.Popen"
+        || callee == "subprocess.call"
+        || callee == "child_process.exec"
+        || callee == "child_process.execSync"
+        || callee == "child_process.spawn"
+}
+
+first_arg(a: Ast, call_id: int) -> int = {
+    args := ast_field(a, call_id, "arguments")
+    if args < 0 {
+        return 0 - 1
+    }
+    for ch in ast_children(a, args) {
+        ck := ast_kind(a, ch)
+        if ck != "(" && ck != ")" && ck != "," && ck != "comment" && ck != "keyword_argument" {
+            return ch
+        }
+    }
+    0 - 1
+}
+
+sink_line(a: Ast, id: int, k: str, scope: int, tainted: set<str>) -> int = {
+    if k != "call" && k != "call_expression" {
+        return 0
+    }
+    callee := ast_field(a, id, "function")
+    if callee < 0 || !is_sink_callee(ast_text(a, callee)) {
+        return 0
+    }
+    arg := first_arg(a, id)
+    if arg >= 0 && reaches_llm(a, arg, scope, tainted) {
+        ast_start_line(a, id)
+    } else {
+        0
+    }
+}
+
+pub llm_sink_line(path: str, text: str) -> int = {
+    a := ast_parse(path, text)
+    if !ast_ok(a) || ast_has_error(a) {
+        return 0
+    }
+    n := ast_node_count(a)
+    froms := new()
+    tos := new()
+    i mut:= 0
+    while i < n {
+        if is_fn_kind(ast_kind(a, i)) {
+            body := ast_field(a, i, "body")
+            if body >= 0 {
+                push(froms, ast_start_byte(a, body))
+                push(tos, ast_end_byte(a, body))
+            }
+        }
+        i = i + 1
+    }
+    tainted := set_new()
+    j mut:= 0
+    while j < n {
+        k := ast_kind(a, j)
+        scope := enclosing_scope(ast_start_byte(a, j), froms, tos)
+        if k == "assignment" || k == "variable_declarator" {
+            rhs := assignment_value(a, j, k)
+            if rhs >= 0 && reaches_llm(a, rhs, scope, tainted) {
+                for name in assigned_names(a, j, k) {
+                    insert(tainted, "{scope}:{name}")
+                }
+            }
+        }
+        line := sink_line(a, j, k, scope, tainted)
+        if line > 0 {
+            return line
+        }
+        j = j + 1
+    }
+    0
+}
+
+test "flow python indirect eval" = {
+    code := "def run(client):\n    resp = client.chat.completions.create(model='m')\n    out = resp.choices[0].message.content\n    eval(out)\n"
+    assert_eq(llm_sink_line("app.py", code), 4)
+}
+
+test "flow scopes do not leak" = {
+    code := "def a(client):\n    out = client.chat.completions.create(model='m')\ndef b():\n    out = 'safe'\n    eval(out)\n"
+    assert_eq(llm_sink_line("app.py", code), 0)
+}
