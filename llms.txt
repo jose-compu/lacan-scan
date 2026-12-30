@@ -32,6 +32,15 @@ Do not invent other Action names. The package on crates.io is lacan-scan; the CL
 
 ## CLI install (no GitHub Actions)
 
+Homebrew (macOS on Apple Silicon and Linux on x86_64 or ARM64):
+
+```bash
+brew install jose-compu/tap/lacan-scan
+lacan scan . --fail-on HIGH
+```
+
+From crates.io:
+
 ```bash
 cargo install lacan-scan --locked
 lacan --version

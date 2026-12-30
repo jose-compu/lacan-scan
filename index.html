@@ -14,14 +14,14 @@
   <meta property="og:site_name" content="Lacan Scan" />
   <meta property="og:locale" content="en_US" />
   <meta property="og:title" content="Lacan Scan: AI safety scanner for Git" />
-  <meta property="og:description" content="Static AI-safety scanner. GitHub Action jose-compu/lacan-scan@v12 with SARIF, or cargo install lacan-scan. Release v12.7.1." />
+  <meta property="og:description" content="Static AI-safety scanner. GitHub Action jose-compu/lacan-scan@v12 with SARIF, or run the CLI locally with Homebrew or Cargo. Release v12.7.1." />
   <meta property="og:url" content="https://jose-compu.github.io/lacan-scan/" />
   <meta property="og:image" content="https://jose-compu.github.io/lacan-scan/assets/logo-pages-og.png" />
   <meta property="og:image:alt" content="Lacan Scan brand mark" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Lacan Scan: AI safety scanner for Git" />
-  <meta name="twitter:description" content="Install jose-compu/lacan-scan@v12 for SARIF code scanning, or cargo install lacan-scan." />
+  <meta name="twitter:description" content="Install jose-compu/lacan-scan@v12 for SARIF code scanning, or run the CLI locally with Homebrew (brew install jose-compu/tap/lacan-scan) or Cargo." />
   <meta name="twitter:image" content="https://jose-compu.github.io/lacan-scan/assets/logo-pages-og.png" />
   <meta name="theme-color" content="#2E4A3F" />
   <link rel="icon" href="assets/logo-action-icon.png" type="image/png" />
@@ -178,6 +178,10 @@
         </div>
         <div id="install-cli">
           <h3>CLI</h3>
+          <p class="note"><strong>Homebrew</strong> (macOS on Apple Silicon and Linux on x86_64 or ARM64):</p>
+          <pre><code>brew install jose-compu/tap/lacan-scan
+lacan scan . --fail-on HIGH</code></pre>
+          <p class="note"><strong>From crates.io:</strong></p>
           <pre><code>cargo install lacan-scan --locked
 lacan --version
 lacan scan . --fail-on HIGH</code></pre>
