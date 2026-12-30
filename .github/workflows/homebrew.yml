@@ -1,0 +1,146 @@
+name: homebrew
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v12.7.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-lacan-scan
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check release
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Skipping $TAG: Homebrew only publishes stable vX.Y.Z releases."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          state="$(gh api "repos/jose-compu/lacan-scan/releases/tags/$TAG" --jq 'if .draft or .prerelease then "skip" else "publish" end')"
+          if [ "$state" != "publish" ]; then
+            echo "Skipping $TAG: release is a draft or prerelease."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout tap
+        if: steps.release.outputs.publish == 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: jose-compu/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Update formula
+        if: steps.release.outputs.publish == 'true'
+        working-directory: tap
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, pathlib, re, subprocess, urllib.request
+
+          tag = os.environ["TAG"]
+          version = tag[1:]
+
+          release = json.loads(subprocess.check_output([
+              "gh", "api", f"repos/jose-compu/lacan-scan/releases/tags/{tag}"
+          ]))
+          assets = {asset["name"]: asset for asset in release["assets"]}
+          base = f"https://github.com/jose-compu/lacan-scan/releases/download/{tag}"
+
+
+          def platform(target):
+              archive = f"lacan-{target}.tar.gz"
+              checksum = archive + ".sha256"
+              if archive not in assets or checksum not in assets:
+                  raise SystemExit(f"Missing release asset: {archive} or {checksum}")
+              with urllib.request.urlopen(f"{base}/{checksum}", timeout=60) as response:
+                  fields = response.read().decode().split()
+              if not fields or not re.fullmatch(r"[0-9a-f]{64}", fields[0]):
+                  raise SystemExit(f"Invalid SHA256 in {checksum}")
+              if len(fields) > 1 and fields[1].lstrip("*") != archive:
+                  raise SystemExit(f"Unexpected filename in {checksum}")
+              digest = assets[archive].get("digest")
+              if digest and digest != f"sha256:{fields[0]}":
+                  raise SystemExit(f"Checksum does not match {archive}")
+              arch = "on_arm" if target.startswith("aarch64") else "on_intel"
+              return [
+                  f"    {arch} do",
+                  f'      url "{base}/{archive}"',
+                  f'      sha256 "{fields[0]}"',
+                  "    end",
+              ]
+
+
+          path = pathlib.Path("Formula/lacan-scan.rb")
+          if path.exists():
+              previous = re.search(r'^\s*version "(\d+)\.(\d+)\.(\d+)"', path.read_text(), re.M)
+              if previous:
+                  old = tuple(int(part) for part in previous.groups())
+                  new = tuple(int(part) for part in version.split("."))
+                  if new < old:
+                      raise SystemExit(
+                          "Refusing to downgrade Homebrew formula from "
+                          + ".".join(previous.groups()) + f" to {version}"
+                      )
+
+          lines = [
+              "class LacanScan < Formula",
+              '  desc "AI-safety static scanner for Git repositories"',
+              '  homepage "https://lacanscan.dev"',
+              f'  version "{version}"',
+              '  license "Apache-2.0"',
+              "",
+              "  on_macos do",
+              *platform("aarch64-apple-darwin"),
+              "  end",
+              "",
+              "  on_linux do",
+              *platform("aarch64-unknown-linux-gnu"),
+              *platform("x86_64-unknown-linux-gnu"),
+              "  end",
+              "",
+              "  def install",
+              '    bin.install "lacan"',
+              "  end",
+              "",
+              "  test do",
+              '    assert_match version.to_s, shell_output("#{bin}/lacan --version")',
+              "  end",
+              "end",
+          ]
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_text("\n".join(lines) + "\n")
+          print(f"wrote {path} for {version}")
+          PY
+          ruby -c Formula/lacan-scan.rb
+          git config user.name "José I. O."
+          git config user.email "30682875+jose-compu@users.noreply.github.com"
+          git add Formula/lacan-scan.rb
+          if git diff --cached --quiet; then
+            echo "Formula already up to date for $TAG"
+            exit 0
+          fi
+          git commit -m "Bump lacan-scan to ${TAG#v}"
+          git push

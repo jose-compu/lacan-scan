@@ -149,6 +149,28 @@ jobs:
           git push -f origin "refs/tags/${major}"
           echo "pointed ${major} -> ${tag} (${commit})"
 
+  homebrew:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # Releases created with GITHUB_TOKEN do not trigger release events.
+      - name: Update Homebrew formula
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Skipping Homebrew for non-stable tag: $tag"
+            exit 0
+          fi
+          gh workflow run homebrew.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            -f "tag=$tag"
+
   publish-crate:
     needs: publish
     runs-on: ubuntu-latest

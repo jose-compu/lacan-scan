@@ -79,6 +79,13 @@ The Action downloads a checksum-verified release binary. It does not compile Lac
 
 ## Install the CLI
 
+**Homebrew** (macOS on Apple Silicon and Linux on x86_64 or ARM64):
+
+```bash
+brew install jose-compu/tap/lacan-scan
+lacan --version
+```
+
 **From crates.io** (no GitHub Actions required):
 
 ```bash
