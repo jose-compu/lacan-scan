@@ -12,7 +12,7 @@
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-crisp%20%2B%20e2e-2E4A3F?logo=githubactions&logoColor=F6EAD7" alt="Tests: Crisp + e2e" /></a>
   <a href="https://crisp-lang.org/"><img src="https://img.shields.io/badge/Crisp-1.18.1-C9A96A?labelColor=2E4A3F" alt="Crisp 1.18.1" /></a>
-  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-12.7.2-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 12.7.2" /></a>
+  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-12.7.3-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 12.7.3" /></a>
   <a href="https://crates.io/crates/lacan-scan"><img src="https://img.shields.io/crates/v/lacan-scan?label=crates.io&color=2E4A3F" alt="crates.io lacan-scan" /></a>
   <a href="https://github.com/jose-compu/homebrew-tap/blob/main/Formula/lacan-scan.rb"><img src="https://img.shields.io/badge/Homebrew-jose--compu%2Ftap-2E4A3F?labelColor=C9A96A" alt="Homebrew lacan-scan" /></a>
   <a href="https://github.com/marketplace/actions/lacan-scan"><img src="https://img.shields.io/badge/Marketplace-lacan--scan-2E4A3F?labelColor=C9A96A" alt="GitHub Marketplace" /></a>
@@ -70,7 +70,7 @@ jobs:
           category: lacan
 ```
 
-The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v12` (tracks `v12.*`; earlier majors `@v1`–`@v11` remain). Pin binary `version: "12.7.2"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`). Since v12.2.0 the Action also writes a job summary and inline annotations (inputs `summary`, `annotations`, `annotation-limit`) and collapses duplicate findings (input `dedup`); see v12.2.0 below.
+The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v12` (tracks `v12.*`; earlier majors `@v1`–`@v11` remain). Pin binary `version: "12.7.3"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`). Since v12.2.0 the Action also writes a job summary and inline annotations (inputs `summary`, `annotations`, `annotation-limit`) and collapses duplicate findings (input `dedup`); see v12.2.0 below.
 
 **Run the same scan locally** with Homebrew (macOS on Apple Silicon and Linux on x86_64 or ARM64):
 
@@ -251,6 +251,12 @@ CLI `--skip-rules` is **merged with** config `skip-rules` (both apply). Inline c
 ## Detectors
 
 All v1 and v2 rules remain enabled by default. See prior release notes for rule tables (AIS001–AIS504).
+
+### v12.7.3
+
+Maintenance patch with no change in findings, built with Crisp 1.18.1:
+
+- **More of the scanner in Crisp (-493 net lines of Rust).** Migrated the header-only artifact checks from `crates/lacan_shim/src/artifacts.rs` into Crisp (`src/detect/artifacts.crp`): `safetensors_header_issue` (AIS205), `safetensors_diff_issue` (AIS211), `gguf_header_issue` and `gguf_chat_templates` (AIS206), and `model_format_issue` (AIS207). The same safety limits apply: tensor bodies are never read, headers are capped at 8 MiB, format sniffing at 64 KiB, and symlinks and non-regular files are refused. For `--changed-only`, the git base blob is streamed through `base64` so the binary header stays intact. `chat_template_issue` (AIS107, minijinja with a fuel cap) stays in the Rust shim. The Rust shim goes from 843 to 350 lines. Output is identical to v12.7.2 across all 121 fixture directories.
 
 ### v12.7.2
 

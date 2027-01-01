@@ -18,11 +18,6 @@ extern rust lacan_shim {
     ast_start_byte(a: Ast, id: int) -> int
     ast_end_byte(a: Ast, id: int) -> int
     ast_start_line(a: Ast, id: int) -> int
-    safetensors_header_issue(path: str) -> str
-    safetensors_diff_issue(path: str, base_ref: str) -> str
-    gguf_header_issue(path: str) -> str
-    gguf_chat_templates(path: str) -> vec<str>
-    model_format_issue(path: str) -> str
     chat_template_issue(text: str) -> str
     regex_match_lines(pattern: str, text: str) -> vec<int>
     mono_millis() -> int
