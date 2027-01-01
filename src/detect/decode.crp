@@ -3,7 +3,7 @@
 -- lacan:skip=AIS102:decoder unit-test expected plaintext
 -- lacan:skip=AIS109:decoder unit-test encoded fixtures
 
-use text { char_slice, listed }
+use text { char_slice, listed, re_is_match }
 
 b64_val(u: int) -> int = {
     if u >= 65 && u <= 90 {
@@ -239,20 +239,27 @@ html_entity_str(ent: str) -> str = {
     }
 }
 
+has_html_entity_candidate(text: str) -> bool = {
+    contains(text, "&lt;") || contains(text, "&gt;") || contains(text, "&amp;")
+        || contains(text, "&quot;") || contains(text, "&apos;") || contains(text, "&#")
+}
+
 decode_html_entities(text: str) -> str = {
-    if !contains(text, "&") {
+    if !has_html_entity_candidate(text) {
         return "{text}"
     }
     cs := chars(text)
     n := len(cs)
     parts := new()
+    changed mut:= false
     i mut:= 0
     while i < n {
         c := cs[i]
         if code(c) == 38 {
             semi mut:= -1
+            lim := if i + 12 < n { i + 12 } else { n }
             j mut:= i + 1
-            while j < n {
+            while j < lim {
                 if code(cs[j]) == 59 {
                     semi = j
                     break
@@ -264,6 +271,7 @@ decode_html_entities(text: str) -> str = {
                 ch := html_entity_str(ent)
                 if ch != "" {
                     push(parts, ch)
+                    changed = true
                     i = semi + 1
                 } else {
                     push(parts, "&")
@@ -278,36 +286,46 @@ decode_html_entities(text: str) -> str = {
             i = i + 1
         }
     }
-    join(parts, "")
+    if changed {
+        join(parts, "")
+    } else {
+        "{text}"
+    }
 }
 
-decode_unicode_tags(text: str) -> str = {
-    cs := chars(text)
+decode_unicode_tags_chars(cs: vec<char>) -> str = {
     n := len(cs)
-    parts := new()
     any mut:= false
+    k mut:= 0
+    while k < n {
+        u := code(cs[k])
+        if (u >= 917536 && u <= 917630) || u == 917505 || u == 917631 {
+            any = true
+            break
+        }
+        k = k + 1
+    }
+    if !any {
+        return ""
+    }
+    parts := new()
     i mut:= 0
     while i < n {
         c := cs[i]
         u := code(c)
         if u >= 917536 && u <= 917630 {
-            any = true
             s := cp_to_str(u - 917504)
             if s != "" {
                 push(parts, s)
             }
         } else if u == 917505 || u == 917631 {
-            any = true
+            -- tag sentinel dropped
         } else {
             push(parts, "{c}")
         }
         i = i + 1
     }
-    if any {
-        join(parts, "")
-    } else {
-        ""
-    }
+    join(parts, "")
 }
 
 looks_decoded(s: str) -> bool = {
@@ -336,13 +354,23 @@ pub decode_hidden_payloads(text: str) -> vec<str> = {
     if html != text && looks_decoded(html) {
         push(out, html)
     }
-    tags := decode_unicode_tags(text)
-    if tags != "" && looks_decoded(tags) {
-        if !listed(out, tags) {
-            push(out, tags)
-        }
+    has_tags := re_is_match("[\\U000e0001\\U000e0020-\\U000e007f]", text)
+    has_enc := re_is_match("[A-Za-z0-9+/]{{40}}|[0-9a-fA-F]{{32}}", text)
+    if !has_tags && !has_enc {
+        return out
     }
     cs := chars(text)
+    if has_tags {
+        tags := decode_unicode_tags_chars(cs)
+        if tags != "" && looks_decoded(tags) {
+            if !listed(out, tags) {
+                push(out, tags)
+            }
+        }
+    }
+    if !has_enc {
+        return out
+    }
     n := len(cs)
     -- Base64 candidates: [A-Za-z0-9+/]{40,}={0,2}
     b64_seen mut:= 0

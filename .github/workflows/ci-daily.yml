@@ -29,6 +29,8 @@ env:
   CARGO_INCREMENTAL: 0
   BENCH_RUNS: 5
   BENCH_THRESHOLD: 10
+  BENCH_FIXED_FACTOR: 1.5
+  BENCH_SCAN_TIMEOUT: 900
 
 jobs:
   gate:
@@ -122,7 +124,7 @@ jobs:
     name: bench (${{ matrix.name }})
     needs: [gate, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -182,7 +184,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/bench_daily.py run --old /tmp/old/lacan --new /tmp/new/lacan \
-            --corpus /tmp/corpus --name "$NAME" --runs "$BENCH_RUNS" --out "bench-${NAME}.json"
+            --corpus /tmp/corpus --name "$NAME" --runs "$BENCH_RUNS" --timeout "$BENCH_SCAN_TIMEOUT" --out "bench-${NAME}.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bench-${{ matrix.name }}
@@ -218,7 +220,8 @@ jobs:
             exit 1
           fi
           python3 scripts/bench_daily.py report results/bench-*.json \
-            --threshold "$BENCH_THRESHOLD" --old-label "$BASELINE" --new-label "main@${short}" \
+            --threshold "$BENCH_THRESHOLD" --fixed-baseline scripts/bench_baseline.json \
+            --fixed-factor "$BENCH_FIXED_FACTOR" --old-label "$BASELINE" --new-label "main@${short}" \
             --summary "$GITHUB_STEP_SUMMARY" > report.md
           rc=$?
           echo "regressed=$([ "$rc" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
@@ -228,7 +231,7 @@ jobs:
           fi
           exit "$rc"
       - name: Open or update the performance issue
-        if: failure() && steps.report.outputs.regressed == 'true'
+        if: failure() && (steps.report.outputs.regressed == 'true' || needs.bench.result != 'success')
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

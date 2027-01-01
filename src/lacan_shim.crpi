@@ -19,6 +19,8 @@ extern rust lacan_shim {
     ast_end_byte(a: Ast, id: int) -> int
     ast_start_line(a: Ast, id: int) -> int
     chat_template_issue(text: str) -> str
+    regex_is_match(pattern: str, text: str) -> bool
+    regex_find_line(pattern: str, text: str) -> int
     regex_match_lines(pattern: str, text: str) -> vec<int>
     mono_millis() -> int
 }

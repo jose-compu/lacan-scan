@@ -216,19 +216,29 @@ strip_leading_bom(line: str) = {
     }
 }
 
+invisible_pat() -> str = "[\\u200b-\\u200d\\u2060\\ufeff\\u202a-\\u202e\\u2066-\\u2069\\U000e0000-\\U000e007f]"
+
 pub find_invisible_line_in(path: str, text: str) -> int = {
+    pat := invisible_pat()
+    if !re_is_match(pat, text) {
+        return 0
+    }
     ipynb := to_lower(path_extension(path)) == "ipynb"
     ls := lines(text)
     n := len(ls)
     i mut:= 0
     while i < n {
         raw := ls[i]
-        line := if i == 0 { strip_leading_bom(raw) } else { raw }
-        cps := str_codepoints(line)
-        if !(line_is_code_comment(line) && !line_has_bidi_or_tag_issue(cps)) {
-            if line_has_invisible_issue(cps) {
-                if !(ipynb && line_ipynb_widget_placeholder_zwsp(line, cps)) {
-                    return i + 1
+        if re_is_match(pat, raw) {
+            line := if i == 0 { strip_leading_bom(raw) } else { raw }
+            if re_is_match(pat, line) {
+                cps := str_codepoints(line)
+                if !(line_is_code_comment(line) && !line_has_bidi_or_tag_issue(cps)) {
+                    if line_has_invisible_issue(cps) {
+                        if !(ipynb && line_ipynb_widget_placeholder_zwsp(line, cps)) {
+                            return i + 1
+                        }
+                    }
                 }
             }
         }
@@ -242,18 +252,26 @@ new_inv_ints() -> vec<int> = re_find_lines("a", "")
 -- Every line with invisible or bidi characters (#28, v12.4.0).
 pub find_invisible_lines_in(path: str, text: str) -> vec<int> = {
     hits := new_inv_ints()
+    pat := invisible_pat()
+    if !re_is_match(pat, text) {
+        return hits
+    }
     ipynb := to_lower(path_extension(path)) == "ipynb"
     ls := lines(text)
     n := len(ls)
     i mut:= 0
     while i < n {
         raw := ls[i]
-        line := if i == 0 { strip_leading_bom(raw) } else { raw }
-        cps := str_codepoints(line)
-        if !(line_is_code_comment(line) && !line_has_bidi_or_tag_issue(cps)) {
-            if line_has_invisible_issue(cps) {
-                if !(ipynb && line_ipynb_widget_placeholder_zwsp(line, cps)) {
-                    push(hits, i + 1)
+        if re_is_match(pat, raw) {
+            line := if i == 0 { strip_leading_bom(raw) } else { raw }
+            if re_is_match(pat, line) {
+                cps := str_codepoints(line)
+                if !(line_is_code_comment(line) && !line_has_bidi_or_tag_issue(cps)) {
+                    if line_has_invisible_issue(cps) {
+                        if !(ipynb && line_ipynb_widget_placeholder_zwsp(line, cps)) {
+                            push(hits, i + 1)
+                        }
+                    }
                 }
             }
         }
