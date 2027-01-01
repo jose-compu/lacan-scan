@@ -2,7 +2,7 @@
 
 use finding { Finding, Severity, severity_name, make_finding, has_skip, concat_findings, no_findings }
 use detect.inject { ais106 }
-use lacan_shim { safetensors_header_issue, safetensors_diff_issue, gguf_header_issue, gguf_chat_templates, model_format_issue }
+use detect.artifacts { safetensors_header_issue, safetensors_diff_issue, gguf_header_issue, gguf_chat_templates, model_format_issue }
 use detect.deser { unsafe_deser_hits }
 use detect.model_load { model_load_hits }
 use text { re_find_line, re_find_lines, ngram_count, path_basename, path_extension, file_len }

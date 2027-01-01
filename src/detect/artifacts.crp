@@ -1,0 +1,808 @@
+-- Header-only artifact checks for experimental v6.1 rules (AIS205, AIS206,
+-- AIS207, AIS211). Never reads tensor bodies.
+-- Migrated from crates/lacan_shim/src/artifacts.rs in v12.7.3 using Crisp 1.18.1.
+-- chat_template_issue (minijinja with a fuel cap) stays in the Rust shim.
+
+use detect.jsonc { json_get }
+
+brace_char(code: int) -> str = match from_code(code) {
+    some(c) -> "{c}"
+    none -> ""
+}
+
+quote() -> str = brace_char(34)
+
+lbrace() -> str = brace_char(123)
+
+rbrace() -> str = brace_char(125)
+
+is_json_ok(text: str) -> bool = {
+    match parse_json(text) {
+        some(v) -> true
+        none -> false
+    }
+}
+
+null_json() -> json = match parse_json("null") {
+    some(v) -> v
+    none -> match parse_json("null") {
+        some(w) -> w
+        none -> null_json()
+    }
+}
+
+drop_prefix(s: str, nbytes: int) -> str = {
+    b := bytes_of(s)
+    if nbytes >= len(b) {
+        ""
+    } else {
+        utf8_lossy(b[nbytes..len(b)])
+    }
+}
+
+header_cap() -> int = 8388608
+
+sniff_cap() -> int = 65536
+
+type BytesRead = {
+    br_ok: bool
+    br_data: bytes
+}
+
+type GgufState = {
+    g_status: str
+    g_templates: vec<str>
+}
+
+type Ranges = {
+    rg_ok: bool
+    rg_err: str
+    rg_items: vec<str>
+}
+
+type TensorMap = {
+    tm_ok: bool
+    tm_keys: vec<str>
+    tm_vals: vec<str>
+}
+
+empty_bytes() -> bytes = bytes_of("")
+
+-- Same policy as the former shim read_capped: refuse symlinks and
+-- non-regular files, read at most cap bytes.
+read_capped(path: str, cap: int) -> BytesRead = {
+    match read_bytes(path, cap) {
+        some(b) -> BytesRead { br_ok: true, br_data: b }
+        none -> BytesRead { br_ok: false, br_data: empty_bytes() }
+    }
+}
+
+regular_file_size(path: str) -> int = {
+    match metadata(path) {
+        some(m) -> {
+            is_file := match json_get(m, "is_file") {
+                some(v) -> match as_bool(v) {
+                    some(x) -> x
+                    none -> false
+                }
+                none -> false
+            }
+            if is_file {
+                match json_get(m, "len") {
+                    some(v) -> match as_int(v) {
+                        some(n) -> n
+                        none -> -1
+                    }
+                    none -> -1
+                }
+            } else {
+                -1
+            }
+        }
+        none -> -1
+    }
+}
+
+ext_is(path: str, ext: str) -> bool = {
+    match extension(path) {
+        some(e) -> to_lower(e) == ext
+        none -> false
+    }
+}
+
+read_header_bytes(path: str) -> bytes = {
+    r := read_capped(path, header_cap() + 8)
+    r.br_data
+}
+
+-- Little-endian u64, or -1 when fewer than 8 bytes are available, or -2 when
+-- the value does not fit in a signed 64-bit int (always far above any cap).
+u64_at(b: bytes, off: int) -> int = {
+    match u64_le(b, off) {
+        some(v) -> v
+        none -> {
+            if off >= 0 && off + 8 <= len(b) {
+                -2
+            } else {
+                -1
+            }
+        }
+    }
+}
+
+u32_at(b: bytes, off: int) -> int = {
+    match u32_le(b, off) {
+        some(v) -> v
+        none -> -1
+    }
+}
+
+has_prefix(b: bytes, prefix: bytes) -> bool = {
+    if len(b) < len(prefix) {
+        false
+    } else {
+        starts_with_bytes(b, prefix)
+    }
+}
+
+-- AIS205. ok | oversize | bad-header | overlap | out-of-range | skip
+pub safetensors_header_issue(path: str) -> str = {
+    if !ext_is(path, "safetensors") {
+        return "skip"
+    }
+    size mut:= regular_file_size(path)
+    if size < 0 {
+        size = 0
+    }
+    classify_safetensors_bytes(read_header_bytes(path), size)
+}
+
+classify_safetensors_bytes(b: bytes, file_len: int) -> str = {
+    if len(b) < 8 {
+        return "bad-header"
+    }
+    n := u64_at(b, 0)
+    if n == -2 {
+        return "oversize"
+    }
+    if n == 0 || n > header_cap() {
+        return "oversize"
+    }
+    if file_len < 8 + n {
+        return "bad-header"
+    }
+    header_end := 8 + n
+    if len(b) < header_end {
+        return "bad-header"
+    }
+    match utf8(b[8..header_end]) {
+        some(text) -> classify_safetensors_header(text, file_len - 8 - n)
+        none -> "bad-header"
+    }
+}
+
+classify_safetensors_header(text: str, body_len: int) -> str = {
+    parsed := match parse_json(text) {
+        some(pv) -> pv
+        none -> null_json()
+    }
+    if !is_json_ok(text) {
+        return "bad-header"
+    }
+    if !is_object(parsed) {
+        return "bad-header"
+    }
+    starts := new()
+    ends := new()
+    for key in keys(parsed) {
+        if !starts_with(key, "__") {
+            val := match json_get(parsed, key) {
+                some(v) -> v
+                none -> null_json()
+            }
+            offs := match json_get(val, "data_offsets") {
+                some(v) -> v
+                none -> {
+                    return "bad-header"
+                }
+            }
+            if !is_array(offs) || len(offs) != 2 {
+                return "bad-header"
+            }
+            s := json_u64_index(offs, 0)
+            e := json_u64_index(offs, 1)
+            if s == -1 || e == -1 {
+                return "bad-header"
+            }
+            if e < s || (e != -2 && e > body_len) {
+                return "out-of-range"
+            }
+            if e == -2 {
+                return "out-of-range"
+            }
+            push(starts, s)
+            push(ends, e)
+        }
+    }
+    order := new()
+    i mut:= 0
+    while i < len(starts) {
+        push(order, i)
+        i = i + 1
+    }
+    sorted := sort_indices(order, starts, ends)
+    j mut:= 1
+    while j < len(sorted) {
+        if starts[sorted[j]] < ends[sorted[j - 1]] {
+            return "overlap"
+        }
+        j = j + 1
+    }
+    "ok"
+}
+
+-- Non-negative integer at arr[i]: -1 when missing or not an unsigned
+-- integer, -2 when it is an unsigned integer above i64::MAX.
+json_u64_index(arr: json, i: int) -> int = {
+    match get_index(arr, i) {
+        some(v) -> {
+            match as_int(v) {
+                some(n) -> {
+                    if n < 0 {
+                        -1
+                    } else {
+                        n
+                    }
+                }
+                none -> {
+                    if is_number(v) && !contains(to_json(v), "-") && !contains(to_json(v), ".") && !contains(to_lower(to_json(v)), "e") {
+                        -2
+                    } else {
+                        -1
+                    }
+                }
+            }
+        }
+        none -> -1
+    }
+}
+
+-- Stable insertion sort of indices by (starts[i], ends[i]).
+sort_indices(order: vec<int>, starts: vec<int>, ends: vec<int>) -> vec<int> = {
+    out := order
+    i mut:= 1
+    while i < len(out) {
+        j mut:= i
+        while j > 0 && idx_less(out[j], out[j - 1], starts, ends) {
+            tmp := out[j]
+            out[j] = out[j - 1]
+            out[j - 1] = tmp
+            j = j - 1
+        }
+        i = i + 1
+    }
+    out
+}
+
+idx_less(a: int, b: int, starts: vec<int>, ends: vec<int>) -> bool = {
+    if starts[a] != starts[b] {
+        starts[a] < starts[b]
+    } else {
+        ends[a] < ends[b]
+    }
+}
+
+tensor_map(b: bytes) -> TensorMap = {
+    bad := TensorMap { tm_ok: false, tm_keys: new(), tm_vals: new() }
+    if len(b) < 8 {
+        return bad
+    }
+    n := u64_at(b, 0)
+    if n <= 0 || n > header_cap() || len(b) < 8 + n {
+        return bad
+    }
+    text := match utf8(b[8..(8 + n)]) {
+        some(t) -> t
+        none -> {
+            return bad
+        }
+    }
+    parsed := match parse_json(text) {
+        some(pv) -> pv
+        none -> null_json()
+    }
+    if !is_json_ok(text) {
+        return bad
+    }
+    if !is_object(parsed) {
+        return bad
+    }
+    ks := new()
+    vs := new()
+    for key in keys(parsed) {
+        if !starts_with(key, "__") {
+            val := match json_get(parsed, key) {
+                some(v) -> v
+                none -> null_json()
+            }
+            push(ks, "{key}")
+            push(vs, canonical_tensor(val))
+        }
+    }
+    TensorMap { tm_ok: true, tm_keys: ks, tm_vals: vs }
+}
+
+canonical_tensor(val: json) -> str = {
+    if is_object(val) {
+        ks := keys(val)
+        sort(ks)
+        parts := new()
+        for k in ks {
+            v := match json_get(val, k) {
+                some(x) -> x
+                none -> null_json()
+            }
+            push(parts, quote() ++ json_escape(k) ++ quote() ++ ":" ++ to_json(v))
+        }
+        lbrace() ++ join(parts, ",") ++ rbrace()
+    } else {
+        to_json(val)
+    }
+}
+
+map_get(m: TensorMap, key: str) -> str = {
+    i mut:= 0
+    while i < len(m.tm_keys) {
+        if m.tm_keys[i] == key {
+            return m.tm_vals[i]
+        }
+        i = i + 1
+    }
+    "\u{0}missing"
+}
+
+-- AIS211. localized | same | broad | missing-base | bad-header | skip
+pub safetensors_diff_issue(path: str, base_ref: str) -> str = {
+    if !ext_is(path, "safetensors") {
+        return "skip"
+    }
+    current := read_header_bytes(path)
+    base := match load_base_header(path, base_ref) {
+        some(b) -> b
+        none -> {
+            return "missing-base"
+        }
+    }
+    a := tensor_map(current)
+    b := tensor_map(base)
+    if !a.tm_ok || !b.tm_ok {
+        return "bad-header"
+    }
+    all := new()
+    for k in a.tm_keys {
+        push(all, "{k}")
+    }
+    for k in b.tm_keys {
+        push(all, "{k}")
+    }
+    sort(all)
+    dedup(all)
+    changed mut:= 0
+    for k in all {
+        if map_get(a, k) != map_get(b, k) {
+            changed = changed + 1
+        }
+    }
+    if changed == 0 {
+        "same"
+    } else if changed <= 3 {
+        "localized"
+    } else {
+        "broad"
+    }
+}
+
+load_base_header(path: str, base_ref: str) -> ?bytes = {
+    sidecar := path ++ ".base"
+    if path_is_file(sidecar) {
+        return some(read_header_bytes(sidecar))
+    }
+    if base_ref == "" {
+        return none
+    }
+    git_blob_prefix(path, base_ref)
+}
+
+git_stdout(args: vec<str>) -> str = {
+    match run("git", args) {
+        some(r) -> {
+            status := match get(r, "status") {
+                some(v) -> to_json(v)
+                none -> "-1"
+            }
+            if status != "0" {
+                return "\u{0}fail"
+            }
+            match get(r, "stdout") {
+                some(v) -> match as_str(v) {
+                    some(s) -> "{s}"
+                    none -> ""
+                }
+                none -> ""
+            }
+        }
+        none -> "\u{0}fail"
+    }
+}
+
+-- Reads at most HEADER_CAP + 8 bytes of the blob at base_ref. The blob is
+-- binary, and process output is decoded as UTF-8 text, so git streams it
+-- through base64 and the bytes are decoded here.
+git_blob_prefix(path: str, base_ref: str) -> ?bytes = {
+    abs := match canonicalize(path) {
+        some(p) -> p
+        none -> {
+            return none
+        }
+    }
+    parent := dirname(abs)
+    a1 := new()
+    push(a1, "-C")
+    push(a1, "{parent}")
+    push(a1, "rev-parse")
+    push(a1, "--show-toplevel")
+    root_out := git_stdout(a1)
+    if root_out == "\u{0}fail" {
+        return none
+    }
+    root := trim(root_out)
+    if !starts_with(abs, root ++ "/") {
+        return none
+    }
+    rel := drop_prefix(abs, byte_len(root) + 1)
+    spec := base_ref ++ ":" ++ rel
+    script := "git -C \"$1\" cat-file blob \"$2\" 2>/dev/null | head -c \"$3\" | base64"
+    a2 := new()
+    push(a2, "-c")
+    push(a2, script)
+    push(a2, "sh")
+    push(a2, "{root}")
+    push(a2, "REL_SPEC_SENTINEL")
+    push(a2, "{header_cap() + 8}")
+    fixed := new()
+    for x in a2 {
+        if x == "REL_SPEC_SENTINEL" {
+            push(fixed, "{spec}")
+        } else {
+            push(fixed, "{x}")
+        }
+    }
+    encoded := match run_capped("sh", fixed, 16 * 1024 * 1024) {
+        some(r) -> {
+            status := match get(r, "status") {
+                some(v) -> to_json(v)
+                none -> "-1"
+            }
+            if status != "0" {
+                return none
+            }
+            match get(r, "stdout") {
+                some(v) -> match as_str(v) {
+                    some(s) -> "{s}"
+                    none -> ""
+                }
+                none -> ""
+            }
+        }
+        none -> {
+            return none
+        }
+    }
+    clean := replace(replace(encoded, "\n", ""), "\r", "")
+    data := match base64_decode(clean) {
+        some(d) -> d
+        none -> {
+            return none
+        }
+    }
+    if len(data) < 8 {
+        return none
+    }
+    some(data)
+}
+
+-- AIS206. ok | bad-header | truncated | anomaly | skip
+pub gguf_header_issue(path: str) -> str = {
+    if !ext_is(path, "gguf") {
+        return "skip"
+    }
+    st := parse_gguf(path)
+    st.g_status
+}
+
+pub gguf_chat_templates(path: str) -> vec<str> = {
+    out := new()
+    if !ext_is(path, "gguf") {
+        return out
+    }
+    st := parse_gguf(path)
+    if st.g_status == "ok" {
+        return st.g_templates
+    }
+    out
+}
+
+parse_gguf(path: str) -> GgufState = {
+    pos := new()
+    push(pos, 0)
+    status := new()
+    push(status, "ok")
+    templates := new()
+    r := read_capped(path, header_cap())
+    if !r.br_ok {
+        return GgufState { g_status: "bad-header", g_templates: templates }
+    }
+    b := r.br_data
+    if len(b) < 4 || !has_prefix(b, bytes_of("GGUF")) {
+        return GgufState { g_status: "bad-header", g_templates: templates }
+    }
+    buf := b[4..len(b)]
+    version := rd_u32(buf, pos)
+    if version < 0 {
+        return GgufState { g_status: "truncated", g_templates: templates }
+    }
+    if version == 0 || version > 3 {
+        return GgufState { g_status: "anomaly", g_templates: templates }
+    }
+    if rd_u64(buf, pos) == -1 {
+        return GgufState { g_status: "truncated", g_templates: templates }
+    }
+    kv_count := rd_u64(buf, pos)
+    if kv_count == -1 {
+        return GgufState { g_status: "truncated", g_templates: templates }
+    }
+    if kv_count == -2 || kv_count > 4096 {
+        return GgufState { g_status: "anomaly", g_templates: templates }
+    }
+    i mut:= 0
+    while i < kv_count {
+        key := cur_string(buf, pos)
+        if key == "\u{0}none" {
+            return GgufState { g_status: "truncated", g_templates: templates }
+        }
+        typ := rd_u32(buf, pos)
+        if typ < 0 {
+            return GgufState { g_status: "truncated", g_templates: templates }
+        }
+        chat := ends_with(key, "chat_template")
+        take_value(buf, pos, status, templates, typ, chat)
+        if status[0] != "ok" {
+            return GgufState { g_status: status[0], g_templates: templates }
+        }
+        i = i + 1
+    }
+    if len(templates) > 4 {
+        kept := new()
+        j mut:= 0
+        while j < 4 {
+            push(kept, templates[j])
+            j = j + 1
+        }
+        return GgufState { g_status: "ok", g_templates: kept }
+    }
+    GgufState { g_status: "ok", g_templates: templates }
+}
+
+rd_u32(buf: bytes, pos: vec<int>) -> int = {
+    v := u32_at(buf, pos[0])
+    if v >= 0 {
+        pos[0] = pos[0] + 4
+    }
+    v
+}
+
+rd_u64(buf: bytes, pos: vec<int>) -> int = {
+    v := u64_at(buf, pos[0])
+    if v != -1 {
+        pos[0] = pos[0] + 8
+    }
+    v
+}
+
+cur_string(buf: bytes, pos: vec<int>) -> str = {
+    n := u64_at(buf, pos[0])
+    if n != -1 {
+        pos[0] = pos[0] + 8
+    }
+    if n < 0 || n > 1024 * 1024 {
+        return "\u{0}none"
+    }
+    start := pos[0]
+    if n < 0 || start + n > len(buf) {
+        return "\u{0}none"
+    }
+    pos[0] = start + n
+    utf8_lossy(buf[start..(start + n)])
+}
+
+-- Reads one metadata value (iterative, with an explicit stack for arrays).
+-- Reads one metadata value (iterative, with an explicit stack for arrays).
+-- Sets status[0] to truncated or anomaly on failure. Cursor primitives are
+-- inlined because Crisp 1.18.1 reborrows a forwarded &mut vec parameter (E0596).
+take_value(buf: bytes, pos: vec<int>, status: vec<str>, templates: vec<str>, typ0: int, capture: bool) = {
+    stack_types mut:= new()
+    stack_left mut:= new()
+    push(stack_types, typ0)
+    push(stack_left, 1)
+    while len(stack_types) > 0 && status[0] == "ok" {
+        top := len(stack_types) - 1
+        if stack_left[top] <= 0 {
+            stack_types = stack_types[0..top]
+            stack_left = stack_left[0..top]
+        } else {
+            stack_left[top] = stack_left[top] - 1
+            typ := stack_types[top]
+            if len(stack_types) > 64 {
+                status[0] = "anomaly"
+            } else if typ == 0 || typ == 1 || typ == 7 {
+                if pos[0] + 1 > len(buf) {
+                    status[0] = "truncated"
+                } else {
+                    pos[0] = pos[0] + 1
+                }
+            } else if typ == 2 || typ == 3 {
+                if pos[0] + 2 > len(buf) {
+                    status[0] = "truncated"
+                } else {
+                    pos[0] = pos[0] + 2
+                }
+            } else if typ >= 4 && typ <= 6 {
+                if pos[0] + 4 > len(buf) {
+                    status[0] = "truncated"
+                } else {
+                    pos[0] = pos[0] + 4
+                }
+            } else if typ >= 10 && typ <= 12 {
+                if pos[0] + 8 > len(buf) {
+                    status[0] = "truncated"
+                } else {
+                    pos[0] = pos[0] + 8
+                }
+            } else if typ == 8 {
+                n := u64_at(buf, pos[0])
+                if n != -1 {
+                    pos[0] = pos[0] + 8
+                }
+                if n == -1 {
+                    status[0] = "truncated"
+                } else if n == -2 || n > 1024 * 1024 {
+                    status[0] = "anomaly"
+                } else {
+                    start := pos[0]
+                    if start + n > len(buf) {
+                        status[0] = "truncated"
+                    } else {
+                        pos[0] = start + n
+                        if capture && len(templates) < 4 {
+                            sv := utf8_lossy(buf[start..(start + n)])
+                            if byte_len(sv) <= 64 * 1024 {
+                                push(templates, sv)
+                            }
+                        }
+                    }
+                }
+            } else if typ == 9 {
+                elem := u32_at(buf, pos[0])
+                if elem >= 0 {
+                    pos[0] = pos[0] + 4
+                }
+                if elem < 0 {
+                    status[0] = "truncated"
+                } else {
+                    count := u64_at(buf, pos[0])
+                    if count != -1 {
+                        pos[0] = pos[0] + 8
+                    }
+                    if count == -1 {
+                        status[0] = "truncated"
+                    } else if count == -2 || count > 4096 {
+                        status[0] = "anomaly"
+                    } else if count > 0 {
+                        push(stack_types, elem)
+                        push(stack_left, count)
+                    }
+                }
+            } else {
+                status[0] = "anomaly"
+            }
+        }
+    }
+}
+
+-- AIS207. numpy-object | joblib | keras-lambda | ok | skip
+pub model_format_issue(path: str) -> str = {
+    lower := to_lower(path)
+    interesting := ext_is(path, "npy")
+        || ext_is(path, "npz")
+        || ext_is(path, "joblib")
+        || ext_is(path, "h5")
+        || ext_is(path, "hdf5")
+        || ext_is(path, "keras")
+        || contains(lower, "keras")
+    if !interesting {
+        return "skip"
+    }
+    r := read_capped(path, sniff_cap())
+    b := r.br_data
+    if len(b) == 0 {
+        return "ok"
+    }
+    if (ext_is(path, "npy") || ext_is(path, "npz")) && is_numpy_object(b) {
+        return "numpy-object"
+    }
+    if is_joblib(path, b) {
+        return "joblib"
+    }
+    if is_keras_lambda(path, b) {
+        return "keras-lambda"
+    }
+    "ok"
+}
+
+is_numpy_object(b: bytes) -> bool = {
+    magic := hex_decode("934e554d5059")
+    m := match magic {
+        some(x) -> x
+        none -> empty_bytes()
+    }
+    if len(b) < 8 || !has_prefix(b, m) {
+        return false
+    }
+    lim mut:= len(b)
+    if lim > 512 {
+        lim = 512
+    }
+    text := utf8_lossy(b[0..lim])
+    contains(text, "|O") || contains(text, "<O") || contains(text, ">O")
+}
+
+is_joblib(path: str, b: bytes) -> bool = {
+    pickle mut:= false
+    if len(b) > 0 {
+        eighty := match hex_decode("80") {
+            some(x) -> x
+            none -> empty_bytes()
+        }
+        pickle = has_prefix(b, eighty)
+    }
+    mentions := match find_bytes(b, bytes_of("joblib")) {
+        some(i) -> true
+        none -> false
+    }
+    if ext_is(path, "joblib") {
+        pickle || mentions
+    } else {
+        pickle && mentions
+    }
+}
+
+is_keras_lambda(path: str, b: bytes) -> bool = {
+    lower_path := to_lower(path)
+    kerasish := ext_is(path, "h5")
+        || ext_is(path, "hdf5")
+        || ext_is(path, "keras")
+        || contains(lower_path, "keras")
+    if !kerasish {
+        return false
+    }
+    text := utf8_lossy(b)
+    lambda := contains(text, "\"class_name\": \"Lambda\"")
+        || contains(text, "\"class_name\":\"Lambda\"")
+        || contains(text, "'class_name': 'Lambda'")
+    hdf_magic := match hex_decode("89484446") {
+        some(x) -> x
+        none -> empty_bytes()
+    }
+    hdf := len(b) >= 4 && has_prefix(b, hdf_magic)
+    lambda && (hdf || ext_is(path, "json") || ends_with(lower_path, ".json") || contains(text, lbrace()))
+}

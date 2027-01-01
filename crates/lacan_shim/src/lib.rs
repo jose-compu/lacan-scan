@@ -1,13 +1,10 @@
-//! Thin Rust surface for Crisp: binary model parsers, minijinja chat-template
-//! evaluation, tree-sitter AST handle, and Python unsafe-deserialization walker.
+//! Thin Rust surface for Crisp: minijinja chat-template evaluation, tree-sitter
+//! AST handle, regex match lines, and a monotonic clock.
 
 mod artifacts;
 mod ast;
 
-pub use artifacts::{
-    chat_template_issue, gguf_chat_templates, gguf_header_issue, model_format_issue,
-    safetensors_diff_issue, safetensors_header_issue,
-};
+pub use artifacts::chat_template_issue;
 pub use ast::{
     ast_children, ast_end_byte, ast_field, ast_fields, ast_has_error, ast_is_named, ast_kind,
     ast_named_children, ast_node_count, ast_ok, ast_parent, ast_parse, ast_parse_python,

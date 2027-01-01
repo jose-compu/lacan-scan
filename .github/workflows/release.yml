@@ -103,35 +103,17 @@ jobs:
           path: dist
       - name: Show release assets
         run: ls -la dist && cat dist/*.sha256
+      - name: Release notes from README
+        id: notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 scripts/release-notes.py "$TAG" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           name: Lacan Scan ${{ github.ref_name }}
           files: dist/*
           generate_release_notes: true
-          body: |
-            AI-safety static scanner for Git repositories.
-
-            ## 12.7.1
-
-            Maintenance patch with no change in findings, built with Crisp 1.18.1 (MSRV 1.90).
-
-            - **More of the scanner in Crisp (-1,243 net lines of Rust).** Migrated `flow.rs` (AIS301 LLM output to eval/exec/shell), `prompt.rs` (AIS104 untrusted data into system prompts), and `model_load.rs` (AIS203 model and dataset loads across Python, notebooks, and CLI scripts) from `crates/lacan_shim` into Crisp (`src/detect/flow.crp`, `src/detect/prompt.crp`, `src/detect/model_load.crp`), using Crisp 1.18 opaque Rust handles (`Ast`) and `set`/`map` state. Output is identical to v12.7.0 across all 121 fixture directories.
-            - **crates.io publishing.** Both `lacan_shim` 12.7.1 and `lacan-scan` 12.7.1 are published to crates.io (`cargo install lacan-scan --locked`).
-
-            ## GitHub Action
-            ```yaml
-            - uses: jose-compu/lacan-scan@v12
-              with:
-                path: .
-                fail-on: HIGH
-                output: sarif
-                sarif-file: lacan.sarif
-                version: "12"
-                changed-only: "true"
-                changed-base: "<pull_request.base.sha>"
-            ```
-
-            Floating major tag `v12` tracks this release line (`v1`–`v11` remain for earlier rule sets). Pin `version: "12.7.2"` for a fixed binary. Drop `.lacan.toml` in the repo to skip false positives.
+          body: ${{ steps.notes.outputs.body }}
       # Keep floating major tags (v1, v2, …) for `uses: jose-compu/lacan-scan@v1`.
       - name: Update major version tag
         env:
