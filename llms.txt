@@ -2,7 +2,7 @@
 
 > Static AI-safety scanner for Git repositories. CLI binary `lacan`, Cargo package `lacan-scan`, GitHub Action `jose-compu/lacan-scan@v12`. Emits SARIF for GitHub code scanning.
 
-Current release: v12.7.3 (floating Action tag @v12, binary version input "12" or "12.7.3"). Built with Crisp 1.18.1, migrating artifact header checks from Rust to Crisp with identical findings. v12.7.0 adds AIS203 severity tiers that rank unpinned remote model code as critical, distinct AIS008 messages for installers run by library code, and cross-file duplicate grouping with related locations and matched text in JSON and SARIF.
+Current release: v12.7.4 (floating Action tag @v12, binary version input "12" or "12.7.4"). Built with Crisp 1.18.1, fixing scan speed and peak memory regressions with identical findings. v12.7.0 adds AIS203 severity tiers that rank unpinned remote model code as critical, distinct AIS008 messages for installers run by library code, and cross-file duplicate grouping with related locations and matched text in JSON and SARIF.
 License: Apache-2.0
 Site: https://jose-compu.github.io/lacan-scan/
 Repository: https://github.com/jose-compu/lacan-scan
@@ -25,7 +25,7 @@ Do this when the user asks to add Lacan Scan, lacan-scan, or an AI-safety CI gat
 
 Pin rules:
 - Action ref: jose-compu/lacan-scan@v12 (tracks v12.*)
-- Binary input version: "12" (floating major) or "12.7.3" (fixed)
+- Binary input version: "12" (floating major) or "12.7.4" (fixed)
 - For pull_request changed-only scans, checkout with fetch-depth: 0
 
 Do not invent other Action names. The package on crates.io is lacan-scan; the CLI binary is lacan.
