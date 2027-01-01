@@ -3,7 +3,6 @@
 
 mod artifacts;
 mod ast;
-mod deser;
 
 pub use artifacts::{
     chat_template_issue, gguf_chat_templates, gguf_header_issue, model_format_issue,
@@ -14,7 +13,6 @@ pub use ast::{
     ast_named_children, ast_node_count, ast_ok, ast_parent, ast_parse, ast_parse_python,
     ast_start_byte, ast_start_line, ast_text, Ast,
 };
-pub use deser::unsafe_deser_hits;
 
 /// 1-based line numbers of every match of pattern in text (v12.4.0, #28),
 /// ascending and at most one per line, capped at 200 entries. The line is the
