@@ -12,7 +12,7 @@
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/jose-compu/lacan-scan/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-crisp%20%2B%20e2e-2E4A3F?logo=githubactions&logoColor=F6EAD7" alt="Tests: Crisp + e2e" /></a>
   <a href="https://crisp-lang.org/"><img src="https://img.shields.io/badge/Crisp-1.18.1-C9A96A?labelColor=2E4A3F" alt="Crisp 1.18.1" /></a>
-  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-12.7.3-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 12.7.3" /></a>
+  <a href="https://github.com/jose-compu/lacan-scan/releases"><img src="https://img.shields.io/badge/version-12.7.4-2E4A3F?labelColor=F6EAD7&color=2E4A3F" alt="Version 12.7.4" /></a>
   <a href="https://crates.io/crates/lacan-scan"><img src="https://img.shields.io/crates/v/lacan-scan?label=crates.io&color=2E4A3F" alt="crates.io lacan-scan" /></a>
   <a href="https://github.com/jose-compu/homebrew-tap/blob/main/Formula/lacan-scan.rb"><img src="https://img.shields.io/badge/Homebrew-jose--compu%2Ftap-2E4A3F?labelColor=C9A96A" alt="Homebrew lacan-scan" /></a>
   <a href="https://github.com/marketplace/actions/lacan-scan"><img src="https://img.shields.io/badge/Marketplace-lacan--scan-2E4A3F?labelColor=C9A96A" alt="GitHub Marketplace" /></a>
@@ -70,7 +70,7 @@ jobs:
           category: lacan
 ```
 
-The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v12` (tracks `v12.*`; earlier majors `@v1`–`@v11` remain). Pin binary `version: "12.7.3"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`). Since v12.2.0 the Action also writes a job summary and inline annotations (inputs `summary`, `annotations`, `annotation-limit`) and collapses duplicate findings (input `dedup`); see v12.2.0 below.
+The Action downloads a checksum-verified release binary. It does not compile Lacan Scan on the runner. Pin floating major `@v12` (tracks `v12.*`; earlier majors `@v1`–`@v11` remain). Pin binary `version: "12.7.4"` for a fixed artifact. PR workflows need `fetch-depth: 0` (or enough history) so `changed-base` resolves. A `.lacan.toml` in the scanned path is loaded automatically (or set `config:` / `skip-rules:`). Since v12.2.0 the Action also writes a job summary and inline annotations (inputs `summary`, `annotations`, `annotation-limit`) and collapses duplicate findings (input `dedup`); see v12.2.0 below.
 
 **Run the same scan locally** with Homebrew (macOS on Apple Silicon and Linux on x86_64 or ARM64):
 
@@ -251,6 +251,16 @@ CLI `--skip-rules` is **merged with** config `skip-rules` (both apply). Inline c
 ## Detectors
 
 All v1 and v2 rules remain enabled by default. See prior release notes for rule tables (AIS001–AIS504).
+
+### v12.7.4
+
+Performance patch restoring scan speed and peak memory while keeping all migrated detectors in Crisp (Crisp 1.18.1), with no change in findings:
+
+- **Cached regex matching.** `re_is_match`, `re_find_line`, and `re_find_lines` now reuse thread-local compiled `regex::Regex` instances without cloning the input text on each call, fixing the ~5.5x CPU regression introduced in v12.3.0 and v12.3.1 when regex-heavy detectors moved to Crisp.
+- **Zero-allocation fast paths for AIS101 and AIS109.** `src/detect/decode.crp` and `src/detect/invisible.crp` skip whole-file character-vector and per-character string allocations when no HTML entities, Unicode tag characters, base64/hex candidates, or invisible characters are present, and bound HTML entity scanning to prevent quadratic behavior on large files. This fixes the 6-8x peak memory regression introduced in v12.3.3.
+- **Single-read file loading and compact AST arena.** Each file is read once per scan instead of up to three times (`unscanned_reason_for`), and `crates/lacan_shim/src/ast.rs` stores tree-sitter node kinds and field names as static slices in flat contiguous pools while reusing a thread-local parser.
+- **Measured on synthetic corpora.** On a ~1,500-file synthetic corpus, scan time drops from 141.21s (v12.7.3) and 25.91s (v12.2.0) to 4.46s (v12.7.4) with 40.2 MiB peak RSS (vs 38.0 MiB in v12.2.0). On a 5 MiB synthetic Jupyter notebook, scan time drops from 83.04s / 313.1 MiB (v12.7.3) to 0.10s / 39.6 MiB (v12.7.4, vs 9.20s / 40.1 MiB in v12.2.0). Output is byte-identical to v12.7.3 across all 124 fixture directories.
+- **Daily benchmark alerting.** `ci-daily.yml` now compares against both the previous release (+10% threshold) and a fixed v12.2.0 reference (`scripts/bench_baseline.json`, 1.5x threshold), with a 900s per-scan cap so regressions alert promptly instead of hitting the job timeout.
 
 ### v12.7.3
 

@@ -25,7 +25,7 @@ use report.github { render_github_summary, render_github_annotations, render_git
 use config { resolve_config_text, union_strs, filter_ignored, config_skip_rules }
 use text {
     split_csv, str_vec_push, filter_paths, cli_args, process_exit, print_line,
-    eprint_line, tool_version, read_text, write_file, unscanned_reason, clock_millis }
+    eprint_line, tool_version, read_text, write_file, unscanned_reason_for, clock_millis }
 
 type ScanOpts = {
     path: str
@@ -498,8 +498,8 @@ scan_path_with_stats(opts) -> ScanResult = {
         }
         path := files[i]
         class := classify(path)
-        reason mut:= unscanned_reason(path)
         text := read_text(path, 10485760)
+        reason mut:= unscanned_reason_for(path, text)
         t_file := clock_millis()
         run := run_detectors(path, text, class, opts, skip)
         got mut:= run.found

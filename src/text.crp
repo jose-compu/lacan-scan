@@ -709,11 +709,12 @@ pub pipe_line_doc_installer(line: str) -> bool = {
     ok
 }
 
-pub re_is_match(pattern: str, text: str) -> bool = is_match(regex(pattern), text)
+use lacan_shim { regex_is_match, regex_find_line, regex_match_lines }
 
-pub re_find_line(pattern: str, text: str) -> int = match_line(regex(pattern), text)
+pub re_is_match(pattern: str, text: str) -> bool = regex_is_match(pattern, text)
 
-use lacan_shim { regex_match_lines }
+pub re_find_line(pattern: str, text: str) -> int = regex_find_line(pattern, text)
+
 -- Every occurrence (#28, v12.4.0): 1-based line numbers of all matches of
 -- pattern in text, ascending, at most one entry per line (capped at 200).
 pub re_find_lines(pattern: str, text: str) -> vec<int> = regex_match_lines(pattern, text)
@@ -776,4 +777,24 @@ read_bytes_probe(path: str) -> str = {
 
 is_lfs_pointer(t: str) -> bool = {
     starts_with(t, "version https://git-lfs.github.com/spec/v1") && len(lines(t)) <= 6
+}
+
+-- Single-read variant of unscanned_reason: uses already-read text when non-empty.
+pub unscanned_reason_for(path: str, text: str) -> str = {
+    if text != "" {
+        if is_lfs_pointer(text) {
+            "Git LFS pointer"
+        } else {
+            ""
+        }
+    } else {
+        size := file_len(path)
+        if size > 10485760 {
+            "larger than 10 MiB"
+        } else if size <= 0 {
+            ""
+        } else {
+            "not valid UTF-8 or unreadable"
+        }
+    }
 }

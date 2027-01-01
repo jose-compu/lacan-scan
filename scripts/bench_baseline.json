@@ -1,0 +1,19 @@
+{
+  "reference": "v12.2.0",
+  "recorded_at": "2026-12-18",
+  "note": "Fixed performance reference from v12.2.0 daily benchmark (run 50214151915, commit 50703b2).",
+  "corpora": {
+    "lacan-scan": {
+      "wall_s": 0.73,
+      "rss_mib": 16.8
+    },
+    "langchain": {
+      "wall_s": 47.66,
+      "rss_mib": 21.3
+    },
+    "llama_index": {
+      "wall_s": 430.56,
+      "rss_mib": 61.7
+    }
+  }
+}
