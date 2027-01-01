@@ -24,7 +24,6 @@ extern rust lacan_shim {
     gguf_chat_templates(path: str) -> vec<str>
     model_format_issue(path: str) -> str
     chat_template_issue(text: str) -> str
-    unsafe_deser_hits(path: str, text: str) -> vec<str>
     regex_match_lines(pattern: str, text: str) -> vec<int>
     mono_millis() -> int
 }

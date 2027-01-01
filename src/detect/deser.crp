@@ -1,0 +1,943 @@
+-- AIS212: Unsafe deserialization calls in Python source and notebooks
+-- (pickle, dill, cloudpickle, joblib, numpy.load with allow_pickle=True,
+-- and torch.load without weights_only=True).
+-- Migrated from crates/lacan_shim/src/deser.rs in v12.7.2 using Crisp 1.18.1.
+
+use lacan_shim {
+    Ast, ast_parse_python, ast_ok, ast_node_count, ast_kind, ast_text,
+    ast_named_children, ast_field, ast_parent,
+    ast_start_byte, ast_end_byte, ast_start_line
+}
+use text { path_extension, char_slice, char_find_from }
+use detect.jsonc { json_array_items, json_get }
+
+str_map() -> map<str, str> = map_new()
+int_map() -> map<str, int> = map_new()
+str_set() -> set<str> = set_new()
+str_vec() -> vec<str> = new()
+hit_vec() -> vec<DeserHit> = new()
+cell_vec() -> vec<vec<str>> = new()
+
+canonical_module(name: str) -> str = {
+    if name == "pickle" || name == "_pickle" || name == "cPickle" {
+        "pickle"
+    } else if name == "dill" || name == "cloudpickle" || name == "joblib" || name == "numpy" || name == "torch" {
+        "{name}"
+    } else {
+        ""
+    }
+}
+
+collect_imports(a: Ast, imp_mods: map<str, str>, imp_funcs: map<str, str>, imp_shadowed: map<str, str>) -> int = {
+    n := ast_node_count(a)
+    i mut:= 0
+    while i < n {
+        k := ast_kind(a, i)
+        if k == "import_statement" {
+            for ch in ast_named_children(a, i) {
+                ck := ast_kind(a, ch)
+                if ck == "dotted_name" {
+                    name := trim(ast_text(a, ch))
+                    canon := canonical_module(name)
+                    if canon != "" {
+                        insert(imp_mods, name, canon)
+                    } else if name != "" {
+                        insert(imp_shadowed, name, "1")
+                    }
+                } else if ck == "aliased_import" {
+                    n_id := ast_field(a, ch, "name")
+                    al_id := ast_field(a, ch, "alias")
+                    if n_id >= 0 && al_id >= 0 {
+                        orig := trim(ast_text(a, n_id))
+                        alias := trim(ast_text(a, al_id))
+                        canon := canonical_module(orig)
+                        if canon != "" {
+                            insert(imp_mods, alias, canon)
+                        } else if alias != "" {
+                            insert(imp_shadowed, alias, "1")
+                        }
+                    }
+                }
+            }
+        } else if k == "import_from_statement" {
+            mod_id := ast_field(a, i, "module_name")
+            mod_name := if mod_id >= 0 { trim(ast_text(a, mod_id)) } else { "" }
+            canon := canonical_module(mod_name)
+            for ch in ast_named_children(a, i) {
+                if ch == mod_id {
+                    continue
+                }
+                ck := ast_kind(a, ch)
+                if ck == "dotted_name" {
+                    name := trim(ast_text(a, ch))
+                    if canon != "" {
+                        insert(imp_funcs, name, "{canon}|{name}")
+                    } else if name != "" {
+                        insert(imp_shadowed, name, "1")
+                    }
+                } else if ck == "aliased_import" {
+                    n_id := ast_field(a, ch, "name")
+                    al_id := ast_field(a, ch, "alias")
+                    if n_id >= 0 && al_id >= 0 {
+                        orig := trim(ast_text(a, n_id))
+                        alias := trim(ast_text(a, al_id))
+                        if canon != "" {
+                            insert(imp_funcs, alias, "{canon}|{orig}")
+                        } else if alias != "" {
+                            insert(imp_shadowed, alias, "1")
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    n
+}
+
+copy_str_map(src: map<str, str>) -> map<str, str> = {
+    out := str_map()
+    for k in keys(src) {
+        insert(out, k, get_or(src, k, ""))
+    }
+    out
+}
+
+resolve_module(obj_name: str, imp_mods: map<str, str>, imp_shadowed: map<str, str>) -> str = {
+    m := get_or(imp_mods, obj_name, "")
+    if m != "" {
+        return m
+    }
+    if get_or(imp_shadowed, obj_name, "") != "" {
+        return ""
+    }
+    if obj_name == "pickle" || obj_name == "_pickle" || obj_name == "cPickle" {
+        "pickle"
+    } else if obj_name == "dill" || obj_name == "cloudpickle" || obj_name == "joblib" || obj_name == "torch" {
+        "{obj_name}"
+    } else if obj_name == "numpy" || obj_name == "np" {
+        "numpy"
+    } else {
+        ""
+    }
+}
+
+kwarg_value(a: Ast, call_id: int, kw_name: str) -> int = {
+    args := ast_field(a, call_id, "arguments")
+    if args < 0 {
+        return 0 - 1
+    }
+    for ch in ast_named_children(a, args) {
+        if ast_kind(a, ch) == "keyword_argument" {
+            n_id := ast_field(a, ch, "name")
+            if n_id >= 0 && trim(ast_text(a, n_id)) == kw_name {
+                return ast_field(a, ch, "value")
+            }
+        }
+    }
+    0 - 1
+}
+
+is_literal_true(a: Ast, id: int) -> bool = {
+    ast_kind(a, id) == "true" || trim(ast_text(a, id)) == "True"
+}
+
+type DeserMatch = {
+    dm_ok: bool
+    dm_loader: str
+    dm_detail: str
+}
+
+no_match() -> DeserMatch = DeserMatch { dm_ok: false, dm_loader: "", dm_detail: "" }
+
+match_deser_call(a: Ast, call_id: int, imp_mods: map<str, str>, imp_funcs: map<str, str>, imp_shadowed: map<str, str>) -> DeserMatch = {
+    func := ast_field(a, call_id, "function")
+    if func < 0 {
+        return no_match()
+    }
+    fk := ast_kind(a, func)
+    pair := if fk == "attribute" {
+        obj_id := ast_field(a, func, "object")
+        attr_id := ast_field(a, func, "attribute")
+        if obj_id < 0 || attr_id < 0 {
+            return no_match()
+        }
+        "{resolve_module(trim(ast_text(a, obj_id)), imp_mods, imp_shadowed)}|{trim(ast_text(a, attr_id))}"
+    } else if fk == "identifier" {
+        name := trim(ast_text(a, func))
+        get_or(imp_funcs, name, "")
+    } else {
+        ""
+    }
+    bar := char_find_from(pair, "|", 0)
+    if bar <= 0 {
+        return no_match()
+    }
+    cs := chars(pair)
+    canon_mod := char_slice(cs, 0, bar)
+    method := char_slice(cs, bar + 1, len(cs))
+    if canon_mod == "pickle" && (method == "load" || method == "loads" || method == "Unpickler") {
+        return DeserMatch { dm_ok: true, dm_loader: "pickle.{method}", dm_detail: "pickle deserialization" }
+    }
+    if canon_mod == "dill" && (method == "load" || method == "loads" || method == "load_session" || method == "load_module" || method == "Unpickler") {
+        return DeserMatch { dm_ok: true, dm_loader: "dill.{method}", dm_detail: "dill deserialization" }
+    }
+    if canon_mod == "cloudpickle" && (method == "load" || method == "loads") {
+        return DeserMatch { dm_ok: true, dm_loader: "cloudpickle.{method}", dm_detail: "cloudpickle deserialization" }
+    }
+    if canon_mod == "joblib" && method == "load" {
+        return DeserMatch { dm_ok: true, dm_loader: "joblib.load", dm_detail: "joblib deserialization" }
+    }
+    if canon_mod == "numpy" && method == "load" {
+        val := kwarg_value(a, call_id, "allow_pickle")
+        if val >= 0 && is_literal_true(a, val) {
+            return DeserMatch { dm_ok: true, dm_loader: "numpy.load", dm_detail: "numpy.load with allow_pickle=True" }
+        }
+        return no_match()
+    }
+    if canon_mod == "torch" && method == "load" {
+        val := kwarg_value(a, call_id, "weights_only")
+        if val >= 0 && is_literal_true(a, val) {
+            return no_match()
+        }
+        return DeserMatch { dm_ok: true, dm_loader: "torch.load", dm_detail: "torch.load without weights_only=True" }
+    }
+    no_match()
+}
+
+last_dot_part(name: str) -> str = {
+    ps := split(name, ".")
+    if len(ps) == 0 {
+        "{name}"
+    } else {
+        ps[len(ps) - 1]
+    }
+}
+
+is_guard_ident(name: str) -> bool = {
+    last := to_lower(last_dot_part(name))
+    contains(last, "allow_pickle")
+        || contains(last, "allow_unsafe")
+        || contains(last, "unsafe")
+        || contains(last, "trust")
+        || contains(last, "allow_deserial")
+        || contains(last, "allow_cloudpickle")
+        || contains(last, "allow_dill")
+        || contains(last, "dangerously_allow")
+}
+
+type FuncParams = {
+    fp_params: set<str>
+    fp_defaults: map<str, str>
+}
+
+extract_func_params(a: Ast, func_id: int) -> FuncParams = {
+    params := str_set()
+    defaults := str_map()
+    plist := ast_field(a, func_id, "parameters")
+    if plist < 0 {
+        return FuncParams { fp_params: params, fp_defaults: defaults }
+    }
+    for ch in ast_named_children(a, plist) {
+        ck := ast_kind(a, ch)
+        if ck == "identifier" {
+            n := trim(ast_text(a, ch))
+            if n != "self" && n != "cls" {
+                insert(params, n)
+            }
+        } else if ck == "typed_parameter" {
+            for sub in ast_named_children(a, ch) {
+                if ast_kind(a, sub) == "identifier" {
+                    n := trim(ast_text(a, sub))
+                    if n != "self" && n != "cls" {
+                        insert(params, n)
+                    }
+                    break
+                }
+            }
+        } else if ck == "default_parameter" || ck == "typed_default_parameter" {
+            pn_id := ast_field(a, ch, "name")
+            pv_id := ast_field(a, ch, "value")
+            if pn_id >= 0 {
+                n := trim(ast_text(a, pn_id))
+                if n != "self" && n != "cls" {
+                    insert(params, n)
+                }
+                if pv_id >= 0 {
+                    insert(defaults, n, trim(ast_text(a, pv_id)))
+                }
+            }
+        } else if ck == "list_splat_pattern" || ck == "dictionary_splat_pattern" {
+            for sub in ast_named_children(a, ch) {
+                if ast_kind(a, sub) == "identifier" {
+                    insert(params, trim(ast_text(a, sub)))
+                }
+            }
+        }
+    }
+    FuncParams { fp_params: params, fp_defaults: defaults }
+}
+
+block_contains_raise(a: Ast, id: int) -> bool = {
+    k := ast_kind(a, id)
+    if k == "raise_statement" {
+        return true
+    }
+    if k == "function_definition" || k == "class_definition" {
+        return false
+    }
+    for ch in ast_named_children(a, id) {
+        if block_contains_raise(a, ch) {
+            return true
+        }
+    }
+    false
+}
+
+unwrap_parens(a: Ast, id: int) -> int = {
+    cur mut:= id
+    while cur >= 0 && ast_kind(a, cur) == "parenthesized_expression" {
+        nc := ast_named_children(a, cur)
+        if len(nc) == 0 {
+            return 0 - 1
+        }
+        cur = nc[0]
+    }
+    cur
+}
+
+negated_guard_name(a: Ast, cond: int) -> str = {
+    n := unwrap_parens(a, cond)
+    if n < 0 {
+        return ""
+    }
+    k := ast_kind(a, n)
+    if k == "not_operator" {
+        arg := ast_field(a, n, "argument")
+        if arg >= 0 {
+            t := trim(ast_text(a, arg))
+            if is_guard_ident(t) {
+                return t
+            }
+        }
+        return ""
+    }
+    if k == "comparison_operator" {
+        t := trim(ast_text(a, n))
+        if ends_with(t, "is False") || ends_with(t, "== False") {
+            nc := ast_named_children(a, n)
+            if len(nc) > 0 {
+                lhs := trim(ast_text(a, nc[0]))
+                if is_guard_ident(lhs) {
+                    return lhs
+                }
+            }
+        }
+    }
+    ""
+}
+
+positive_guard_name(a: Ast, cond: int) -> str = {
+    n := unwrap_parens(a, cond)
+    if n < 0 {
+        return ""
+    }
+    k := ast_kind(a, n)
+    if k == "identifier" || k == "attribute" {
+        t := trim(ast_text(a, n))
+        if is_guard_ident(t) {
+            return t
+        }
+        return ""
+    }
+    if k == "comparison_operator" {
+        t := trim(ast_text(a, n))
+        if ends_with(t, "is True") || ends_with(t, "== True") {
+            nc := ast_named_children(a, n)
+            if len(nc) > 0 {
+                lhs := trim(ast_text(a, nc[0]))
+                if is_guard_ident(lhs) {
+                    return lhs
+                }
+            }
+        }
+    }
+    ""
+}
+
+guard_defaults_true(guard_name: str, defaults: map<str, str>) -> bool = {
+    key := last_dot_part(guard_name)
+    get_or(defaults, key, "") == "True"
+}
+
+enclosing_function(a: Ast, id: int) -> int = {
+    cur mut:= ast_parent(a, id)
+    while cur >= 0 {
+        if ast_kind(a, cur) == "function_definition" {
+            return cur
+        }
+        cur = ast_parent(a, cur)
+    }
+    0 - 1
+}
+
+next_named_sibling(a: Ast, id: int) -> int = {
+    p := ast_parent(a, id)
+    if p < 0 {
+        return 0 - 1
+    }
+    nc := ast_named_children(a, p)
+    i mut:= 0
+    while i + 1 < len(nc) {
+        if nc[i] == id {
+            return nc[i + 1]
+        }
+        i = i + 1
+    }
+    0 - 1
+}
+
+is_guarded(a: Ast, call_id: int) -> bool = {
+    func := enclosing_function(a, call_id)
+    if func < 0 {
+        return false
+    }
+    fp := extract_func_params(a, func)
+    defaults := fp.fp_defaults
+
+    cur mut:= call_id
+    parent mut:= ast_parent(a, cur)
+    while parent >= 0 && parent != func {
+        pk := ast_kind(a, parent)
+        if pk == "block" {
+            cur_start := ast_start_byte(a, cur)
+            for sib in ast_named_children(a, parent) {
+                if ast_end_byte(a, sib) > cur_start {
+                    break
+                }
+                if ast_kind(a, sib) == "if_statement" {
+                    cond := ast_field(a, sib, "condition")
+                    cons := ast_field(a, sib, "consequence")
+                    if cond >= 0 && cons >= 0 {
+                        gname := negated_guard_name(a, cond)
+                        if gname != "" && !guard_defaults_true(gname, defaults) && block_contains_raise(a, cons) {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        if pk == "if_statement" {
+            cond := ast_field(a, parent, "condition")
+            cons := ast_field(a, parent, "consequence")
+            if cond >= 0 && cons >= 0 && cur == cons {
+                gname := positive_guard_name(a, cond)
+                if gname != "" && !guard_defaults_true(gname, defaults) {
+                    key := last_dot_part(gname)
+                    defaults_false := get_or(defaults, key, "") == "False"
+                    alt := ast_field(a, parent, "alternative")
+                    else_raises := alt >= 0 && block_contains_raise(a, alt)
+                    nxt := next_named_sibling(a, parent)
+                    next_raises := nxt >= 0 && block_contains_raise(a, nxt)
+                    if defaults_false || else_raises || next_raises {
+                        return true
+                    }
+                }
+            }
+        }
+        cur = parent
+        parent = ast_parent(a, cur)
+    }
+    false
+}
+
+collect_bindings(a: Ast, call_start: int) -> map<str, int> = {
+    out := int_map()
+    n := ast_node_count(a)
+    skip_until mut:= 0
+    i mut:= 0
+    while i < n {
+        sb := ast_start_byte(a, i)
+        if sb >= call_start {
+            break
+        }
+        if sb < skip_until {
+            i = i + 1
+            continue
+        }
+        k := ast_kind(a, i)
+        eb := ast_end_byte(a, i)
+        if k == "assignment" {
+            if eb <= call_start {
+                lhs := ast_field(a, i, "left")
+                rhs := ast_field(a, i, "right")
+                if lhs >= 0 && rhs >= 0 && ast_kind(a, lhs) == "identifier" {
+                    insert(out, trim(ast_text(a, lhs)), rhs)
+                }
+            }
+            if eb > skip_until {
+                skip_until = eb
+            }
+        } else if k == "with_item" {
+            val := ast_field(a, i, "value")
+            if val >= 0 && ast_kind(a, val) == "as_pattern" {
+                nc := ast_named_children(a, val)
+                if len(nc) >= 2 {
+                    nm := trim(ast_text(a, nc[1]))
+                    if nm != "" {
+                        insert(out, nm, nc[0])
+                    }
+                }
+            }
+            if eb > skip_until {
+                skip_until = eb
+            }
+        } else if (k == "function_definition" || k == "class_definition") && eb < call_start {
+            if eb > skip_until {
+                skip_until = eb
+            }
+        }
+        i = i + 1
+    }
+    out
+}
+
+first_data_arg(a: Ast, call_id: int) -> int = {
+    args := ast_field(a, call_id, "arguments")
+    if args < 0 {
+        return 0 - 1
+    }
+    for ch in ast_named_children(a, args) {
+        if ast_kind(a, ch) != "keyword_argument" {
+            return ch
+        }
+    }
+    kws := ["file", "f", "filename", "data", "s"]
+    for kw in kws {
+        v := kwarg_value(a, call_id, kw)
+        if v >= 0 {
+            return v
+        }
+    }
+    0 - 1
+}
+
+string_is_const_local_path(a: Ast, id: int, params: set<str>, bindings: map<str, int>, depth: int) -> bool = {
+    for ch in ast_named_children(a, id) {
+        if ast_kind(a, ch) == "interpolation" {
+            expr := ast_field(a, ch, "expression")
+            if expr < 0 || !is_const_local_path(a, expr, params, bindings, depth + 1) {
+                return false
+            }
+        }
+    }
+    lower := to_lower(ast_text(a, id))
+    if contains(lower, "http://")
+        || contains(lower, "https://")
+        || contains(lower, "ftp://")
+        || contains(lower, "s3://")
+        || contains(lower, "gs://") {
+        return false
+    }
+    true
+}
+
+is_path_func(ft: str) -> bool = {
+    ft == "open"
+        || ft == "io.open"
+        || ft == "Path"
+        || ft == "pathlib.Path"
+        || ft == "PurePath"
+        || ft == "PosixPath"
+        || ft == "WindowsPath"
+        || ft == "os.path.join"
+        || ft == "os.path.abspath"
+        || ft == "os.path.dirname"
+        || ft == "os.path.realpath"
+        || ft == "os.path.expanduser"
+        || ft == "gzip.open"
+        || ft == "bz2.open"
+        || ft == "lzma.open"
+        || ft == "str"
+}
+
+is_path_method(attr: str) -> bool = {
+    attr == "open"
+        || attr == "read"
+        || attr == "read_bytes"
+        || attr == "resolve"
+        || attr == "expanduser"
+        || attr == "with_suffix"
+        || attr == "with_name"
+        || attr == "joinpath"
+}
+
+is_const_local_path(a: Ast, id: int, params: set<str>, bindings: map<str, int>, depth: int) -> bool = {
+    if depth > 8 {
+        return false
+    }
+    k := ast_kind(a, id)
+    if k == "parenthesized_expression" {
+        nc := ast_named_children(a, id)
+        return len(nc) > 0 && is_const_local_path(a, nc[0], params, bindings, depth + 1)
+    }
+    if k == "string" {
+        return string_is_const_local_path(a, id, params, bindings, depth)
+    }
+    if k == "concatenated_string" {
+        for ch in ast_named_children(a, id) {
+            if !is_const_local_path(a, ch, params, bindings, depth + 1) {
+                return false
+            }
+        }
+        return true
+    }
+    if k == "identifier" {
+        n := trim(ast_text(a, id))
+        if n == "__file__" {
+            return true
+        }
+        if n in params {
+            return false
+        }
+        rhs := get_or(bindings, n, 0 - 1)
+        if rhs >= 0 {
+            return is_const_local_path(a, rhs, params, bindings, depth + 1)
+        }
+        return false
+    }
+    if k == "binary_operator" {
+        left := ast_field(a, id, "left")
+        right := ast_field(a, id, "right")
+        return left >= 0 && right >= 0
+            && is_const_local_path(a, left, params, bindings, depth + 1)
+            && is_const_local_path(a, right, params, bindings, depth + 1)
+    }
+    if k == "attribute" {
+        obj := ast_field(a, id, "object")
+        attr := ast_field(a, id, "attribute")
+        if obj < 0 || attr < 0 {
+            return false
+        }
+        an := trim(ast_text(a, attr))
+        if an == "parent" || an == "stem" || an == "name" || an == "suffix" || an == "anchor" || an == "root" {
+            return is_const_local_path(a, obj, params, bindings, depth + 1)
+        }
+        return false
+    }
+    if k == "call" {
+        func := ast_field(a, id, "function")
+        if func < 0 {
+            return false
+        }
+        ft := trim(ast_text(a, func))
+        if is_path_func(ft) {
+            args := ast_field(a, id, "arguments")
+            if args < 0 {
+                return false
+            }
+            saw mut:= false
+            for arg in ast_named_children(a, args) {
+                if ast_kind(a, arg) == "keyword_argument" {
+                    continue
+                }
+                saw = true
+                if !is_const_local_path(a, arg, params, bindings, depth + 1) {
+                    return false
+                }
+            }
+            return saw
+        }
+        if ast_kind(a, func) == "attribute" {
+            obj := ast_field(a, func, "object")
+            attr_id := ast_field(a, func, "attribute")
+            if obj < 0 || attr_id < 0 {
+                return false
+            }
+            attr := trim(ast_text(a, attr_id))
+            if is_path_method(attr) {
+                if !is_const_local_path(a, obj, params, bindings, depth + 1) {
+                    return false
+                }
+                args := ast_field(a, id, "arguments")
+                if args >= 0 {
+                    for arg in ast_named_children(a, args) {
+                        if ast_kind(a, arg) == "keyword_argument" {
+                            continue
+                        }
+                        if !is_const_local_path(a, arg, params, bindings, depth + 1) {
+                            return false
+                        }
+                    }
+                }
+                return true
+            }
+        }
+    }
+    false
+}
+
+classify_severity(a: Ast, call_id: int) -> str = {
+    arg := first_data_arg(a, call_id)
+    if arg < 0 {
+        return "HIGH"
+    }
+    func := enclosing_function(a, call_id)
+    params := if func >= 0 { extract_func_params(a, func).fp_params } else { str_set() }
+    bindings := collect_bindings(a, ast_start_byte(a, call_id))
+    if is_const_local_path(a, arg, params, bindings, 0) {
+        "MEDIUM"
+    } else {
+        "HIGH"
+    }
+}
+
+type DeserHit = {
+    dh_line: int
+    dh_severity: str
+    dh_loader: str
+    dh_detail: str
+}
+
+scan_python_source(text: str, extra_mods: map<str, str>, extra_funcs: map<str, str>, extra_shadowed: map<str, str>, has_extra: bool) -> vec<DeserHit> = {
+    out := hit_vec()
+    a := ast_parse_python(text)
+    if !ast_ok(a) {
+        return out
+    }
+    imp_mods mut:= if has_extra { copy_str_map(extra_mods) } else { str_map() }
+    imp_funcs mut:= if has_extra { copy_str_map(extra_funcs) } else { str_map() }
+    imp_shadowed mut:= if has_extra { copy_str_map(extra_shadowed) } else { str_map() }
+    n := collect_imports(a, imp_mods, imp_funcs, imp_shadowed)
+    i mut:= 0
+    while i < n {
+        if ast_kind(a, i) == "call" {
+            m := match_deser_call(a, i, imp_mods, imp_funcs, imp_shadowed)
+            if m.dm_ok && !is_guarded(a, i) {
+                line := ast_start_line(a, i)
+                sev := classify_severity(a, i)
+                push(out, DeserHit { dh_line: line, dh_severity: sev, dh_loader: m.dm_loader, dh_detail: m.dm_detail })
+            }
+        }
+        i = i + 1
+    }
+    out
+}
+
+trim_start_ws(s: str) -> str = {
+    cs := chars(s)
+    i mut:= 0
+    while i < len(cs) && ("{cs[i]}" == " " || "{cs[i]}" == "\t" || "{cs[i]}" == "\r" || "{cs[i]}" == "\n") {
+        i = i + 1
+    }
+    char_slice(cs, i, len(cs))
+}
+
+sanitize_notebook_cell(raw_lines: vec<str>) -> str = {
+    parts := str_vec()
+    for line in raw_lines {
+        ts := trim_start_ws(line)
+        if starts_with(ts, "%") || starts_with(ts, "!") || starts_with(ts, "?") {
+            push(parts, "#\n")
+        } else if ends_with(line, "\n") {
+            push(parts, line)
+        } else {
+            push(parts, "{line}\n")
+        }
+    }
+    join(parts, "")
+}
+
+json_escape_inner(s: str) -> str = {
+    out := str_vec()
+    for c in chars(s) {
+        s_c := "{c}"
+        if s_c == "\\" {
+            push(out, "\\\\")
+        } else if s_c == "\"" {
+            push(out, "\\\"")
+        } else if s_c == "\t" {
+            push(out, "\\t")
+        } else if s_c == "\r" {
+            push(out, "\\r")
+        } else if s_c == "\n" {
+            push(out, "\\n")
+        } else {
+            push(out, s_c)
+        }
+    }
+    join(out, "")
+}
+
+find_json_line_for_cell_line(nb_lines: vec<str>, start_idx: int, raw_line: str) -> int = {
+    needle := trim(raw_line)
+    if needle == "" {
+        return start_idx + 1
+    }
+    inner := json_escape_inner(needle)
+    i mut:= start_idx
+    while i < len(nb_lines) {
+        ln := nb_lines[i]
+        if contains(ln, inner) || contains(ln, needle) {
+            return i + 1
+        }
+        i = i + 1
+    }
+    start_idx + 1
+}
+
+split_inclusive_nl(s: str) -> vec<str> = {
+    out := str_vec()
+    ls := split(s, "\n")
+    n := len(ls)
+    i mut:= 0
+    while i < n {
+        if i + 1 < n {
+            push(out, "{ls[i]}\n")
+        } else if ls[i] != "" {
+            push(out, ls[i])
+        }
+        i = i + 1
+    }
+    out
+}
+
+scan_notebook(text: str) -> vec<DeserHit> = {
+    out := hit_vec()
+    val := match parse_json(text) {
+        some(v) -> v
+        none -> return out
+    }
+    cells_val := match json_get(val, "cells") {
+        some(v) -> v
+        none -> return out
+    }
+    if !is_array(cells_val) {
+        return out
+    }
+    cell_items := json_array_items(to_json(cells_val))
+    code_cells := cell_vec()
+    for cell_raw in cell_items {
+        cell := match parse_json(cell_raw) {
+            some(v) -> v
+            none -> continue
+        }
+        ct := match json_get(cell, "cell_type") {
+            some(v) -> match as_str(v) {
+                some(s) -> s
+                none -> ""
+            }
+            none -> ""
+        }
+        if ct != "code" {
+            continue
+        }
+        clines := str_vec()
+        match json_get(cell, "source") {
+            some(src) -> {
+                if is_array(src) {
+                    for item_raw in json_array_items(to_json(src)) {
+                        match parse_json(item_raw) {
+                            some(item) -> match as_str(item) {
+                                some(s) -> push(clines, s)
+                                none -> {}
+                            }
+                            none -> {}
+                        }
+                    }
+                } else {
+                    match as_str(src) {
+                        some(s) -> {
+                            for l in split_inclusive_nl(s) {
+                                push(clines, l)
+                            }
+                        }
+                        none -> {}
+                    }
+                }
+            }
+            none -> {}
+        }
+        if len(clines) > 0 {
+            push(code_cells, clines)
+        }
+    }
+    if len(code_cells) == 0 {
+        return out
+    }
+    sh_mods mut:= str_map()
+    sh_funcs mut:= str_map()
+    sh_shadowed mut:= str_map()
+    for clines in code_cells {
+        code := sanitize_notebook_cell(clines)
+        a := ast_parse_python(code)
+        if ast_ok(a) {
+            cnt := collect_imports(a, sh_mods, sh_funcs, sh_shadowed)
+            if cnt < 0 {
+                return out
+            }
+        }
+    }
+    nb_lines := lines(text)
+    search_from mut:= 0
+    for clines in code_cells {
+        code := sanitize_notebook_cell(clines)
+        hits := scan_python_source(code, sh_mods, sh_funcs, sh_shadowed, true)
+        for h in hits {
+            idx := if h.dh_line > 0 { h.dh_line - 1 } else { 0 }
+            raw_line := if idx < len(clines) { clines[idx] } else { "" }
+            nb_line := find_json_line_for_cell_line(nb_lines, search_from, raw_line)
+            search_from = if nb_line > 0 { nb_line - 1 } else { 0 }
+            push(out, DeserHit { dh_line: nb_line, dh_severity: h.dh_severity, dh_loader: h.dh_loader, dh_detail: h.dh_detail })
+        }
+    }
+    out
+}
+
+-- Unsafe deserialization calls in .py or .ipynb files.
+-- Each entry is formatted as "<line>|<HIGH|MEDIUM>|<loader>|<detail>".
+pub unsafe_deser_hits(path: str, text: str) -> vec<str> = {
+    out := str_vec()
+    ext := to_lower(path_extension(path))
+    if ext != "py" && ext != ".py" && ext != "ipynb" && ext != ".ipynb" {
+        return out
+    }
+    if !contains(text, "load") && !contains(text, "Unpickler") {
+        return out
+    }
+    e_mods := str_map()
+    e_funcs := str_map()
+    e_shadowed := str_map()
+    hits := if ext == "ipynb" || ext == ".ipynb" {
+        scan_notebook(text)
+    } else {
+        scan_python_source(text, e_mods, e_funcs, e_shadowed, false)
+    }
+    for h in hits {
+        push(out, "{h.dh_line}|{h.dh_severity}|{h.dh_loader}|{h.dh_detail}")
+    }
+    out
+}
+
+test "deser pickle high from param" = {
+    src := "import pickle\ndef load_user(path):\n    with open(path, 'rb') as f:\n        return pickle.load(f)\n"
+    hits := unsafe_deser_hits("app.py", src)
+    assert_eq(len(hits), 1)
+    assert_eq(starts_with(hits[0], "4|HIGH|pickle.load|"), true)
+}
+
+test "deser pickle medium const local path" = {
+    src := "import pickle\nwith open('cache/state.pkl', 'rb') as f:\n    obj = pickle.load(f)\n"
+    hits := unsafe_deser_hits("app.py", src)
+    assert_eq(len(hits), 1)
+    assert_eq(starts_with(hits[0], "3|MEDIUM|pickle.load|"), true)
+}
+
+test "deser guarded allow_pickle skipped" = {
+    src := "import cloudpickle\ndef load(p, allow_pickle=False):\n    if not allow_pickle:\n        raise ValueError('no')\n    return cloudpickle.load(open(p, 'rb'))\n"
+    assert_eq(len(unsafe_deser_hits("saving.py", src)), 0)
+}
+
+test "deser torch weights_only true clean" = {
+    assert_eq(len(unsafe_deser_hits("m.py", "import torch\nx = torch.load('ckpt.pt', weights_only=True)\n")), 0)
+}
